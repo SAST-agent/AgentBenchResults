@@ -345,6 +345,7 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
             "decision_steps",
             len(trace) if isinstance(trace, list) else None,
         )
+        steps_present = "decision_steps" in event
         aligned = (
             isinstance(steps, int)
             and not isinstance(steps, bool)
@@ -356,6 +357,7 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
         if decisions_present:
             aligned = (
                 aligned
+                and steps_present
                 and isinstance(decisions, list)
                 and len(decisions) == len(trace)
             )
@@ -391,6 +393,13 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
             and aligned
             and status_allows_complete
         )
+        trajectory_kl_episode = sum(values) if complete else None
+        if (
+            trajectory_kl_episode is not None
+            and not math.isfinite(trajectory_kl_episode)
+        ):
+            complete = False
+            trajectory_kl_episode = None
         if complete:
             display_status = "complete"
         elif (
@@ -401,7 +410,6 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
             display_status = declared_status
         else:
             display_status = "incomplete"
-        trajectory_kl_episode = sum(values) if complete else None
         mean_local_policy_kl = (
             trajectory_kl_episode / len(values)
             if trajectory_kl_episode is not None
@@ -666,7 +674,7 @@ def build_site(data_dir, output, template_dir=None):
         # Mark the JSON safe after escaping characters that can terminate a
         # script element.  A plain string would be HTML-escaped by Jinja and
         # produce ``&#34;`` inside executable chart configuration.
-        encoded = json.dumps(value, ensure_ascii=False)
+        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
         encoded = encoded.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
         return Markup(encoded)
 
@@ -716,7 +724,7 @@ def build_site(data_dir, output, template_dir=None):
             "ig_series": dashboard["ig_series"],
         },
         "compare": compare,
-    }, indent=2, ensure_ascii=False))
+    }, indent=2, ensure_ascii=False, allow_nan=False))
     print(f"Built: {len(runs)} runs, {len(games)} games -> {output}", file=sys.stderr)
 
 

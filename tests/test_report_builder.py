@@ -333,6 +333,21 @@ benchmark_score = 0.75
                      {"local_policy_kl": 0.1},
                      {"local_policy_kl": 0.3},
                  ]},
+                {"event_type": "policy_kl_trace", "episode": 11,
+                 "measurement_status": "complete", "trace": [0.1, 0.3],
+                 "decision_steps": 2,
+                 "decisions": [
+                     {"local_policy_kl": 0.1},
+                     {"local_policy_kl": 0.3},
+                 ]},
+                {"event_type": "policy_kl_trace", "episode": 12,
+                 "measurement_status": "complete", "trace": [0.1, 0.3],
+                 "decisions": [
+                     {"local_policy_kl": 0.1},
+                     {"local_policy_kl": 0.3},
+                 ]},
+                {"event_type": "policy_kl_trace", "episode": 13,
+                 "trace": [1e308, 1e308]},
             ]
             (run_dir / "events.jsonl").write_text(
                 "\n".join(json.dumps(event) for event in events) + "\n"
@@ -352,16 +367,24 @@ benchmark_score = 0.75
             0.4,
         )
         self.assertEqual(run.research["ig_history"][0]["status"], "complete")
-        for point in run.research["ig_history"][1:]:
+        for point in (
+            run.research["ig_history"][1:10]
+            + run.research["ig_history"][11:]
+        ):
             with self.subTest(episode=point["episode"]):
                 self.assertIsNone(point["trajectory_kl_episode"])
                 self.assertIsNone(point["mean_local_policy_kl"])
                 self.assertNotEqual(point["status"], "complete")
+        self.assertAlmostEqual(
+            run.research["ig_history"][10]["trajectory_kl_episode"],
+            0.4,
+        )
+        self.assertEqual(run.research["ig_history"][10]["status"], "complete")
         self.assertEqual(
             [point["y"] for point in payload["dashboard"]["ig_series"][0]["data"]],
-            [0.4] + [None] * 9,
+            [0.4] + [None] * 9 + [0.4, None, None],
         )
-        self.assertGreaterEqual(html.count("missing"), 9)
+        self.assertGreaterEqual(html.count("missing"), 11)
 
 
 if __name__ == "__main__":
