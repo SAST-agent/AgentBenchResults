@@ -55,7 +55,24 @@ benchmark_score = 0.75
             {"event_type": "policy_kl_trace", "episode": 1, "trace": [0.1, 0.3]},
             {"event_type": "coding_agent_act", "act_id": "a2", "version_after": "v2"},
             {"event_type": "act_evaluation", "act_id": "a2", "benchmark_score": 0.75},
-            {"event_type": "policy_kl_trace", "episode": 2, "trace": [0.2]},
+            {
+                "event_type": "policy_kl_trace",
+                "episode": 2,
+                "measurement_status": "incomplete",
+                "trace": [0.2, None],
+                "trajectory_kl_episode": 999.0,
+                "mean_local_policy_kl": 999.0,
+                "decision_steps": 2,
+            },
+            {
+                "event_type": "policy_kl_trace",
+                "episode": 3,
+                "measurement_status": "complete",
+                "trace": [0.25, 0.5],
+                "trajectory_kl_episode": 999.0,
+                "mean_local_policy_kl": 999.0,
+                "decision_steps": 2,
+            },
         ]
         (run_dir / "events.jsonl").write_text(
             "".join(json.dumps(event) + "\n" for event in events)
@@ -80,8 +97,30 @@ benchmark_score = 0.75
                 {"x": 2, "score": 0.75, "act_id": "a2"},
             ])
             self.assertEqual(run.research["ig_history"], [
-                {"episode": 1, "ig": 0.2, "decision_steps": 2},
-                {"episode": 2, "ig": 0.2, "decision_steps": 1},
+                {
+                    "episode": 1,
+                    "trajectory_kl_episode": 0.4,
+                    "mean_local_policy_kl": 0.2,
+                    "ig": 0.4,
+                    "decision_steps": 2,
+                    "status": "complete",
+                },
+                {
+                    "episode": 2,
+                    "trajectory_kl_episode": None,
+                    "mean_local_policy_kl": None,
+                    "ig": None,
+                    "decision_steps": 2,
+                    "status": "incomplete",
+                },
+                {
+                    "episode": 3,
+                    "trajectory_kl_episode": 0.75,
+                    "mean_local_policy_kl": 0.375,
+                    "ig": 0.75,
+                    "decision_steps": 2,
+                    "status": "complete",
+                },
             ])
             self.assertAlmostEqual(run.research["auc_coding_agent_act"], 0.625)
             self.assertEqual(run.research["budget"]["learning_episodes"], 8)
@@ -98,12 +137,28 @@ benchmark_score = 0.75
             self.assertIn("Benchmark score", html)
             self.assertIn("Learning-only budget", html)
             self.assertIn("Policy change", html)
+            self.assertIn("Trajectory KL", html)
+            self.assertIn("Mean local policy KL", html)
+            self.assertIn("nats / episode", html)
+            self.assertIn("nats / decision", html)
+            self.assertIn("missing", html)
             self.assertIn("AUC / act", html)
             self.assertNotIn("&#34;", html)
+            self.assertNotIn("999.00", html)
             self.assertIn('id="icon-trophy"', html)
             self.assertIn('id="icon-spark"', html)
             self.assertIn("0.75", html)
             self.assertTrue((output / "data.json").exists())
+            payload = json.loads((output / "data.json").read_text())
+            self.assertEqual(
+                payload["dashboard"]["ig_series"][0]["data"],
+                [
+                    {"x": 1, "y": 0.4},
+                    {"x": 2, "y": None},
+                    {"x": 3, "y": 0.75},
+                ],
+            )
+            self.assertIn("spanGaps:false", (output / "assets" / "charts.js").read_text())
 
     def test_aggregate_preserves_research_summary_scalars(self):
         with tempfile.TemporaryDirectory() as tmp:

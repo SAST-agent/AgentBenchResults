@@ -31,9 +31,10 @@
     {% else %}<div class="chart-empty">{{ icon('alert', 'icon-lg') }}<div>No complete score history yet.<br><span class="note">CI will not interpolate incomplete evaluations.</span></div></div>{% endif %}
   </article>
   <article class="panel">
-    <div class="panel-header"><div><h2 class="panel-title">{{ icon('spark') }} Policy change</h2><p class="panel-subtitle">Episode-level mean of raw local KL trace</p></div><div class="panel-meta">nats / episode</div></div>
-    {% if dashboard.ig_series %}<div class="chart-wrap short"><canvas id="igChart" aria-label="Information gain per episode"></canvas></div>
+    <div class="panel-header"><div><h2 class="panel-title">{{ icon('spark') }} Policy change</h2><p class="panel-subtitle">Trajectory KL on each new-policy rollout · incomplete episodes remain gaps</p></div><div class="panel-meta">Trajectory KL<br>nats / episode</div></div>
+    {% if dashboard.ig_series %}<div class="chart-wrap short"><canvas id="igChart" aria-label="Trajectory KL per episode"></canvas></div>
     <script>(function(){AgentBench.scatterChart('igChart', {{ tojson(dashboard.ig_series) }},{scales:{x:{title:{display:true,text:'episode',color:'#8b9aad'}},y:{beginAtZero:true,title:{display:true,text:'nats / episode',color:'#8b9aad'}}}})})();</script>
+    {% if lr.get('ig_history') %}<div class="table-scroll"><table class="data-table"><thead><tr><th>Episode</th><th>Trajectory KL<br><span class="text-quiet">nats / episode</span></th><th>Mean local policy KL<br><span class="text-quiet">nats / decision</span></th><th>Steps</th><th>Status</th></tr></thead><tbody>{% for point in lr.get('ig_history') %}<tr><td class="mono">{{ point.episode }}</td><td class="mono text-mint">{% if point.trajectory_kl_episode is none %}<span class="missing">missing</span>{% else %}{{ fmt_num(point.trajectory_kl_episode) }}{% endif %}</td><td class="mono">{% if point.mean_local_policy_kl is none %}<span class="missing">missing</span>{% else %}{{ fmt_num(point.mean_local_policy_kl) }}{% endif %}</td><td class="mono">{{ fmt_num(point.decision_steps) }}</td><td><span class="status status-{{ status_class(point.status) }}">{{ point.status }}</span></td></tr>{% endfor %}</tbody></table></div>{% endif %}
     {% else %}<div class="chart-empty">{{ icon('database', 'icon-lg') }}<div>No policy trace events found.<br><span class="note">Raw <code>policy_kl_trace</code> remains optional per run.</span></div></div>{% endif %}
   </article>
 </section>

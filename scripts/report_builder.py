@@ -9,6 +9,7 @@ page without changing the raw data contract.
 
 import argparse
 import json
+import math
 import sys
 import tomllib
 from collections import Counter
@@ -325,21 +326,54 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
         if event.get("event_type", event.get("event")) != "policy_kl_trace":
             continue
         trace = event.get("trace")
-        if not isinstance(trace, list):
-            value = event.get("ig")
-            steps = event.get("decision_steps", 0)
-        else:
-            values = [float(value) for value in trace if isinstance(value, (int, float))]
-            if not values:
-                continue
-            value = sum(values) / len(values)
-            steps = event.get("decision_steps", len(values))
-        if value is None:
-            continue
+        values = []
+        valid_trace = isinstance(trace, list) and bool(trace)
+        if valid_trace:
+            for value in trace:
+                if value is None:
+                    valid_trace = False
+                    break
+                try:
+                    number = float(value)
+                except (TypeError, ValueError):
+                    valid_trace = False
+                    break
+                if not math.isfinite(number) or number < 0.0:
+                    valid_trace = False
+                    break
+                values.append(number)
+        steps = event.get(
+            "decision_steps",
+            len(trace) if isinstance(trace, list) else None,
+        )
+        aligned = (
+            isinstance(steps, int)
+            and not isinstance(steps, bool)
+            and isinstance(trace, list)
+            and steps == len(trace)
+        )
+        decisions = event.get("decisions")
+        if isinstance(decisions, list) and isinstance(trace, list):
+            aligned = aligned and len(decisions) == len(trace)
+        declared_status = event.get("measurement_status")
+        complete = (
+            valid_trace
+            and aligned
+            and declared_status in {None, "complete"}
+        )
+        trajectory_kl_episode = sum(values) if complete else None
+        mean_local_policy_kl = (
+            trajectory_kl_episode / len(values)
+            if trajectory_kl_episode is not None
+            else None
+        )
         ig_history.append({
             "episode": event.get("episode", index),
-            "ig": value,
+            "trajectory_kl_episode": trajectory_kl_episode,
+            "mean_local_policy_kl": mean_local_policy_kl,
+            "ig": trajectory_kl_episode,
             "decision_steps": steps,
+            "status": "complete" if complete else "incomplete",
         })
 
     occupancy_history = []
@@ -515,7 +549,13 @@ def _dashboard(runs: list[RunData]) -> dict:
         if ig:
             ig_series.append({
                 "label": f"{run.agent} · {run.run_id[:8]}",
-                "data": [{"x": p["episode"], "y": p["ig"]} for p in ig],
+                "data": [
+                    {
+                        "x": point["episode"],
+                        "y": point["trajectory_kl_episode"],
+                    }
+                    for point in ig
+                ],
             })
     complete = sum(run.evaluation_status == "complete" for run in runs)
     return {
