@@ -356,8 +356,15 @@ benchmark_score = 0.75
                 {"event_type": "policy_kl_trace", "episode": 14,
                  "trace": [10 ** 3999]},
             ]
+            oversized_integer = "1" * 5001
             (run_dir / "events.jsonl").write_text(
-                "\n".join(json.dumps(event) for event in events) + "\n"
+                "\n".join(json.dumps(event) for event in events)
+                + "\n"
+                + (
+                    '{"event_type":"policy_kl_trace","episode":15,"trace":['
+                    + oversized_integer
+                    + "]}\n"
+                )
             )
             entry = {
                 "run_id": "run-kl", "game": "arena", "agent": "rl",
@@ -374,6 +381,7 @@ benchmark_score = 0.75
             0.4,
         )
         self.assertEqual(run.research["ig_history"][0]["status"], "complete")
+        self.assertEqual(run.research["quality"]["malformed_lines"], 1)
         for point in (
             run.research["ig_history"][1:10]
             + run.research["ig_history"][11:]

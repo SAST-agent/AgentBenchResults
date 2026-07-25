@@ -100,7 +100,7 @@ def _load_events(run_path: Path) -> list[dict]:
     for line in lines:
         try:
             record = json.loads(line)
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, TypeError):
             continue
         if isinstance(record, dict):
             events.append(record)
@@ -153,7 +153,7 @@ def _event_quality(run_path: Path) -> dict:
         report["total_lines"] += 1
         try:
             event = json.loads(line)
-        except (TypeError, json.JSONDecodeError):
+        except (TypeError, ValueError):
             report["malformed_lines"] += 1
             report["warnings"].append(f"line {number}: malformed JSON")
             continue
