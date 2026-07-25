@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -136,8 +137,8 @@ benchmark_score = 0.75
             self.assertIn("Policy change", html)
             self.assertIn("Trajectory KL", html)
             self.assertIn("Mean local policy KL", html)
-            self.assertIn("nats / episode", html)
-            self.assertIn("nats / decision", html)
+            self.assertIn("legacy KL units / episode", html)
+            self.assertIn("legacy KL units / decision", html)
             self.assertIn("legacy_unspecified", html)
             self.assertIn("missing", html)
             self.assertIn("AUC / act", html)
@@ -337,6 +338,8 @@ benchmark_score = 0.75
                  "measurement_status": "complete", "trace": [0.1, 0.3],
                  "decision_steps": 2,
                  "estimand": "epsilon_regularized_local_kl_sum_under_new_policy_occupancy",
+                 "direction": "new||old", "log_base": "e",
+                 "epsilon": 0.001, "rollout_source": "new_policy",
                  "decisions": [
                      {"local_policy_kl": 0.1},
                      {"local_policy_kl": 0.3},
@@ -483,6 +486,26 @@ benchmark_score = 0.75
         self.assertIsNone(research["resource_history"][0]["gpu_util"])
         self.assertIsNone(research["resource_history"][2]["cpu_percent"])
         self.assertIsNone(research["resource_history"][2]["rss_mb"])
+        self.assertEqual(
+            research["quality"]["invalid_resource_events"],
+            1,
+        )
+
+    def test_summary_history_without_budget_does_not_fabricate_an_axis(self):
+        research = derive_research(
+            {"score_history": [{"x": 10, "score": 0.4}, {"x": 20, "score": 0.6}]},
+            {},
+            [],
+        )
+
+        self.assertEqual(
+            [point["coding_agent_act"] for point in research["score_history"]],
+            [None, None],
+        )
+        self.assertEqual(
+            research["auc"]["auc_coding_agent_act"],
+            None,
+        )
 
     def test_rich_policy_kl_preserves_aligned_decisions_and_filter_dimensions(self):
         research = derive_research({}, {}, [{
@@ -491,12 +514,17 @@ benchmark_score = 0.75
             "opponent_name": "level-3",
             "seed": 19,
             "player_id": "blue",
+            "estimand": "epsilon_regularized_local_kl_sum_under_new_policy_occupancy",
+            "direction": "new||old",
+            "log_base": "e",
+            "epsilon": 0.001,
+            "rollout_source": "new_policy",
             "measurement_status": "complete",
             "decision_steps": 2,
-            "trace": [0.1, 0.2],
+            "trace": [0.10437303686487565, 0.3381997260293966],
             "decisions": [
                 {
-                    "local_policy_kl": 0.1,
+                    "local_policy_kl": 0.10437303686487565,
                     "selected_action_id": "hold",
                     "legal_action_ids": ["hold", "push"],
                     "old_probabilities": [0.8, 0.2],
@@ -504,7 +532,7 @@ benchmark_score = 0.75
                     "context": {"turn": 4},
                 },
                 {
-                    "local_policy_kl": 0.2,
+                    "local_policy_kl": 0.3381997260293966,
                     "selected_action_id": "push",
                     "legal_action_ids": ["hold", "push"],
                     "old_probabilities": [0.7, 0.3],
@@ -518,6 +546,7 @@ benchmark_score = 0.75
         self.assertEqual(episode["seed"], 19)
         self.assertEqual(episode["player_id"], "blue")
         self.assertEqual(episode["decisions"][1]["decision_index"], 2)
+        self.assertEqual(episode["kl_mode"], "canonical_new_policy")
         self.assertEqual(
             episode["decisions"][0]["new_probabilities"],
             [0.6, 0.4],
@@ -558,12 +587,19 @@ benchmark_score = 0.75
                         "episode": 4,
                         "opponent_name": "level-2",
                         "player_id": "red",
+                        "estimand": "epsilon_regularized_local_kl_sum_under_new_policy_occupancy",
+                        "direction": "new||old",
+                        "log_base": "e",
+                        "epsilon": 0.001,
+                        "rollout_source": "new_policy",
                         "measurement_status": "complete",
                         "decision_steps": 1,
-                        "trace": [0.15],
+                        "trace": [0.19163126823569904],
                         "decisions": [{
-                            "local_policy_kl": 0.15,
+                            "local_policy_kl": 0.19163126823569904,
                             "selected_action_id": "push",
+                            "support_id": "support-test",
+                            "action_schema_version": "arena-v1",
                             "legal_action_ids": ["hold", "push"],
                             "old_probabilities": [0.7, 0.3],
                             "new_probabilities": [0.4, 0.6],
@@ -600,6 +636,12 @@ benchmark_score = 0.75
             self.assertIn("Occupancy shift", html)
             self.assertIn("Coding-agent usage", html)
             self.assertIn("Runtime resources", html)
+            self.assertIn("Support ID", html)
+            self.assertIn("Action schema", html)
+            self.assertIn("Old probabilities", html)
+            self.assertIn("New probabilities", html)
+            self.assertIn("Created", html)
+            self.assertIn("Commit", html)
             for axis in (
                 "coding_agent_act", "episode", "env_step", "token", "time_s"
             ):
@@ -616,6 +658,10 @@ benchmark_score = 0.75
                 "arena/rl-v1/runs/run-1/index.html",
                 (output / "index.html").read_text(),
             )
+            agent_html = (output / "arena" / "rl-v1" / "index.html").read_text()
+            self.assertIn('id="agentScoreAxis"', agent_html)
+            self.assertIn('value="episode"', agent_html)
+            self.assertIn('value="token"', agent_html)
             payload = json.loads((output / "data.json").read_text())
             research = payload["runs"][0]["research"]
             self.assertEqual(research["coding_agent_history"][2]["total_tokens"], 180)
@@ -654,6 +700,382 @@ benchmark_score = 0.75
             self.assertIn("No coding-agent usage events", html)
             self.assertIn("No runtime resource samples", html)
             self.assertIn("No occupancy observations", html)
+            payload = json.loads((output / "data.json").read_text())
+            self.assertEqual(payload["runs"][0]["research"]["score_history"], [])
+
+    def test_registry_routes_and_input_paths_cannot_escape_report_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "site"
+            outside_run = root / "outside-run"
+            outside_run.mkdir()
+            (outside_run / "summary.json").write_text(json.dumps({
+                "benchmark_score": 0.9,
+            }))
+            (root / "registry.toml").write_text(
+                """[[runs]]
+run_id = "escape"
+game = "../escaped"
+agent = "a/b"
+type = "eval"
+path = "../outside-run"
+"""
+            )
+
+            build_site(root, output)
+
+            self.assertFalse((root / "escaped").exists())
+            self.assertTrue((output / "index.html").exists())
+            payload = json.loads((output / "data.json").read_text())
+            self.assertEqual(payload["runs"], [])
+            for path in output.rglob("*"):
+                path.resolve().relative_to(output.resolve())
+
+    def test_run_input_symlinks_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "runs" / "arena" / "rl" / "run-link"
+            run_dir.mkdir(parents=True)
+            outside = root / "outside-summary.json"
+            outside.write_text(json.dumps({"benchmark_score": 0.99}))
+            (run_dir / "summary.json").symlink_to(outside)
+            (root / "registry.toml").write_text(
+                """[[runs]]
+run_id = "run-link"
+game = "arena"
+agent = "rl"
+path = "runs/arena/rl/run-link"
+"""
+            )
+
+            build_site(root, root / "site")
+
+            payload = json.loads((root / "site" / "data.json").read_text())
+            self.assertEqual(payload["runs"], [])
+
+    def test_reserved_route_names_are_hashed_instead_of_colliding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "runs" / "index.html" / "compare.html" / "data.json"
+            run_dir.mkdir(parents=True)
+            (run_dir / "summary.json").write_text(json.dumps({
+                "run_id": "index.html",
+                "game": "index.html",
+                "agent": "compare.html",
+                "benchmark_score": 0.5,
+            }))
+            (root / "registry.toml").write_text(
+                """[[runs]]
+run_id = "index.html"
+game = "index.html"
+agent = "compare.html"
+path = "runs/index.html/compare.html/data.json"
+"""
+            )
+
+            build_site(root, root / "site")
+
+            output = root / "site"
+            self.assertTrue((output / "index.html").is_file())
+            self.assertEqual(len(json.loads((output / "data.json").read_text())["runs"]), 1)
+
+    def test_canonical_kl_rejects_wrong_direction_or_units(self):
+        research = derive_research({}, {}, [{
+            "event_type": "policy_kl_trace",
+            "episode": 1,
+            "measurement_status": "complete",
+            "estimand": "policy_kl",
+            "direction": "old||new",
+            "log_base": "2",
+            "epsilon": -3,
+            "rollout_source": "old_policy",
+            "decision_steps": 1,
+            "trace": [0.123],
+            "decisions": [{
+                "local_policy_kl": 0.123,
+                "selected_action_id": "hold",
+                "legal_action_ids": ["hold", "push"],
+                "old_probabilities": [0.8, 0.2],
+                "new_probabilities": [0.6, 0.4],
+            }],
+        }])
+
+        episode = research["ig_history"][0]
+        self.assertIsNone(episode["trajectory_kl_episode"])
+        self.assertEqual(episode["status"], "incomplete")
+        self.assertEqual(research["quality"]["invalid_policy_kl_events"], 1)
+
+    def test_summary_gaps_are_preserved_and_not_integrated_across(self):
+        research = derive_research({
+            "score_history": [
+                {"coding_agent_act": 1, "score": 0.2},
+                {"coding_agent_act": 2, "score": None, "evaluation_status": "incomplete"},
+                {"coding_agent_act": 3, "score": 0.6},
+            ],
+        }, {}, [])
+
+        points = research["score_history"]
+        self.assertEqual(len(points), 3)
+        self.assertIsNone(points[1]["score"])
+        self.assertEqual(research["auc_coding_agent_act"], 0.0)
+
+    def test_event_auc_takes_precedence_over_stale_summary_auc(self):
+        research = derive_research(
+            {"auc_coding_agent_act": 999.0},
+            {},
+            [
+                {"event_type": "act_evaluation", "coding_agent_act": 1, "score": 0.0},
+                {"event_type": "act_evaluation", "coding_agent_act": 2, "score": 1.0},
+            ],
+        )
+
+        self.assertEqual(research["auc_coding_agent_act"], 0.5)
+
+    def test_budget_domain_errors_become_missing_and_are_counted(self):
+        research = derive_research(
+            {"budget": {"learning_episodes": -2, "learning_total_tokens": "many"}},
+            {},
+            [],
+        )
+
+        self.assertIsNone(research["budget"]["learning_episodes"])
+        self.assertIsNone(research["budget"]["learning_total_tokens"])
+        self.assertEqual(research["quality"]["invalid_budget_fields"], 2)
+
+    def test_nonstandard_json_and_malformed_categorical_fields_are_quarantined(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "runs" / "arena" / "bad" / "run-bad"
+            run_dir.mkdir(parents=True)
+            (run_dir / "summary.json").write_text(json.dumps({
+                "run_id": "run-bad",
+                "game": "arena",
+                "agent": "bad",
+                "benchmark_score": 0.5,
+                "benchmark_results": [[], {
+                    "case_id": "valid-case",
+                    "outcome": "win",
+                }],
+            }))
+            (run_dir / "events.jsonl").write_text("\n".join([
+                '{"event_type":"coding_agent_act","act_id":[]}',
+                '{"event_type":"policy_kl_trace","measurement_status":[],"trace":[0.1]}',
+                '{"event_type":"act_evaluation","score":NaN}',
+            ]) + "\n")
+            output = root / "site"
+
+            build_site(root, output)
+
+            payload = json.loads((output / "data.json").read_text())
+            quality = payload["runs"][0]["research"]["quality"]
+            self.assertGreaterEqual(quality["malformed_lines"], 1)
+            self.assertGreaterEqual(quality["invalid_events"], 2)
+            self.assertEqual(quality["invalid_benchmark_results"], 1)
+            self.assertNotIn("NaN", (output / "data.json").read_text())
+
+    def test_invalid_score_and_probability_domains_are_excluded_and_counted(self):
+        research = derive_research({}, {}, [
+            {
+                "event_type": "act_evaluation",
+                "coding_agent_act": 1,
+                "raw_score": 0.2,
+                "evo_score": 1.2,
+                "gain": 1.0,
+            },
+            {
+                "event_type": "policy_kl_trace",
+                "episode": 1,
+                "measurement_status": "complete",
+                "decision_steps": 1,
+                "epsilon": 0.001,
+                "trace": [0.1],
+                "decisions": [{
+                    "local_policy_kl": 0.1,
+                    "selected_action_id": "missing",
+                    "legal_action_ids": ["hold", "push"],
+                    "old_probabilities": [0.8, 0.3],
+                    "new_probabilities": [0.5, 0.5],
+                }],
+            },
+        ])
+
+        self.assertEqual(research["score_history"], [])
+        self.assertIsNone(
+            research["ig_history"][0]["trajectory_kl_episode"]
+        )
+        self.assertEqual(research["ig_history"][0]["status"], "incomplete")
+        self.assertEqual(research["quality"]["invalid_score_events"], 1)
+        self.assertEqual(research["quality"]["invalid_policy_kl_events"], 1)
+
+    def test_auc_sorts_explicit_axis_coordinates_without_crashing(self):
+        research = derive_research({}, {}, [
+            {
+                "event_type": "act_evaluation",
+                "coding_agent_act": 2,
+                "score": 1.0,
+            },
+            {
+                "event_type": "act_evaluation",
+                "coding_agent_act": 1,
+                "score": 0.0,
+            },
+        ])
+
+        self.assertEqual(research["auc"]["auc_coding_agent_act"], 0.5)
+
+    def test_chart_javascript_preserves_explicit_missing_score_as_gap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_data(root)
+            output = root / "site"
+            build_site(root, output)
+            charts = (output / "assets" / "charts.js").read_text()
+            harness = """
+global.window={matchMedia:function(){return{matches:false}}};
+var nodes={
+ axis:{value:'coding_agent_act',addEventListener:function(){}},
+ score:{getContext:function(){return{}}}
+};
+global.document={getElementById:function(id){return nodes[id]||null}};
+global.Chart=class{constructor(ctx,config){global.lastConfig=config}destroy(){}};
+""" + charts + """
+window.AgentBench.multiAxisScore({
+ canvasId:'score',selectId:'axis',
+ runs:[{label:'r',points:[
+  {event_index:1,coding_agent_act:1,score:0.2,evo:0.2,status:'complete'},
+  {event_index:2,coding_agent_act:2,score:null,evo:null,status:'incomplete'},
+  {event_index:3,coding_agent_act:3,score:0.6,evo:0.6,status:'complete'}
+ ]}]
+});
+process.stdout.write(JSON.stringify(global.lastConfig.data.datasets[0].data));
+"""
+
+            result = subprocess.run(
+                ["node", "-e", harness],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(json.loads(result.stdout), [
+                {
+                    "x": 1,
+                    "y": 0.2,
+                    "eventIndex": 1,
+                    "actId": None,
+                    "status": "complete",
+                },
+                {
+                    "x": 2,
+                    "y": None,
+                    "eventIndex": 2,
+                    "actId": None,
+                    "status": "incomplete",
+                },
+                {
+                    "x": 3,
+                    "y": 0.6,
+                    "eventIndex": 3,
+                    "actId": None,
+                    "status": "complete",
+                },
+            ])
+
+    def test_episode_filters_repopulate_episode_choices_from_matching_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_data(root)
+            output = root / "site"
+            build_site(root, output)
+            charts = (output / "assets" / "charts.js").read_text()
+            harness = """
+global.window={matchMedia:function(){return{matches:false}}};
+class Select {
+ constructor(value){this.value=value||'';this.options=[];this.listeners={};this.disabled=false}
+ set textContent(value){this.options=[]}
+ addEventListener(name,fn){this.listeners[name]=fn}
+ appendChild(option){this.options.push(option)}
+}
+var nodes={
+ episode:new Select('1'),opponent:new Select(''),player:new Select(''),
+ status:new Select(''),decision:new Select(''),
+ kl:{getContext:function(){return{}}},dist:{getContext:function(){return{}}},
+ summary:{},selected:{},support:{},context:{},errors:{}
+};
+global.document={
+ getElementById:function(id){return nodes[id]||null},
+ createElement:function(){return{value:'',textContent:''}}
+};
+global.Chart=class{constructor(ctx,config){this.config=config}destroy(){}};
+""" + charts + """
+window.AgentBench.episodeExplorer({
+ episodes:[
+  {episode:1,opponent_name:'A',player_id:'blue',status:'complete',decisions:[],trajectory_kl_episode:0.1},
+  {episode:2,opponent_name:'B',player_id:'blue',status:'complete',decisions:[],trajectory_kl_episode:0.2}
+ ],
+ episodeFilterId:'episode',opponentFilterId:'opponent',
+ playerFilterId:'player',statusFilterId:'status',decisionSelectId:'decision',
+ klCanvasId:'kl',distributionCanvasId:'dist',episodeSummaryId:'summary',
+ selectedActionId:'selected',supportId:'support',contextId:'context',errorId:'errors'
+});
+nodes.opponent.value='B';
+nodes.opponent.listeners.change();
+process.stdout.write(JSON.stringify({
+ values:nodes.episode.options.map(function(option){return option.value}),
+ selected:nodes.episode.value,
+ summary:nodes.summary.textContent
+}));
+"""
+
+            result = subprocess.run(
+                ["node", "-e", harness],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(json.loads(result.stdout), {
+                "values": ["", "2"],
+                "selected": "2",
+                "summary": "episode 2 · complete · 0.2 nats / episode",
+            })
+
+    def test_committed_visual_fixture_builds_strict_rich_evidence(self):
+        fixture = (
+            Path(__file__).parent / "fixtures" / "research-report"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "site"
+
+            build_site(fixture, output)
+
+            payload = json.loads((output / "data.json").read_text())
+            research = payload["runs"][0]["research"]
+            self.assertEqual(
+                sum(
+                    len(episode["decisions"])
+                    for episode in research["ig_history"]
+                ),
+                4,
+            )
+            self.assertEqual(
+                research["quality"]["invalid_policy_kl_events"],
+                0,
+            )
+            self.assertEqual(
+                research["quality"]["incomplete_policy_kl_events"],
+                1,
+            )
+            run_html = (
+                output
+                / "arena"
+                / "rl-v1"
+                / "runs"
+                / "run-rich"
+                / "index.html"
+            ).read_text()
+            self.assertIn("support-a", (output / "data.json").read_text())
+            self.assertIn("invalid policy KL", run_html)
 
 
 if __name__ == "__main__":

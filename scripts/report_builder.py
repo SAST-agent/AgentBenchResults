@@ -8,6 +8,7 @@ page without changing the raw data contract.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -88,8 +89,65 @@ def _first(mapping: dict, *keys):
     return None
 
 
-def _load_events(run_path: Path) -> list[dict]:
-    event_path = run_path / "events.jsonl"
+def _reject_json_constant(value: str):
+    raise ValueError(f"non-standard JSON constant: {value}")
+
+
+def _strict_json_loads(text: str):
+    return json.loads(text, parse_constant=_reject_json_constant)
+
+
+def _event_type(event: dict) -> str:
+    value = event.get("event_type", event.get("event"))
+    return value if isinstance(value, str) else ""
+
+
+def _safe_identifier(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    if isinstance(value, float) and math.isfinite(value):
+        return str(value)
+    return None
+
+
+def _json_safe(value: Any):
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {
+            str(key): _json_safe(item)
+            for key, item in value.items()
+            if isinstance(key, (str, int, float, bool))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return str(value)
+
+
+def _input_file(root: Path, run_path: Path, filename: str) -> Path:
+    """Return a run input only when the file target stays inside data_dir."""
+    root = root.resolve()
+    path = run_path / filename
+    if path.is_symlink():
+        raise ValueError(f"symlinked run input is not allowed: {filename}")
+    resolved = path.resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"run input escapes data root: {filename}") from exc
+    return path
+
+
+def _load_events(run_path: Path, data_root: Path | None = None) -> list[dict]:
+    event_path = _input_file(
+        data_root or run_path,
+        run_path,
+        "events.jsonl",
+    )
     if not event_path.exists():
         return []
     events = []
@@ -99,7 +157,7 @@ def _load_events(run_path: Path) -> list[dict]:
         return []
     for line in lines:
         try:
-            record = json.loads(line)
+            record = _strict_json_loads(line)
         except (ValueError, TypeError):
             continue
         if isinstance(record, dict):
@@ -146,6 +204,13 @@ def _strict_optional_nonnegative(value: Any) -> float | int | None:
     return number
 
 
+def _strict_score(value: Any) -> float | int | None:
+    number = _strict_finite_number(value)
+    if number is None or not 0.0 <= float(number) <= 1.0:
+        return None
+    return number
+
+
 def _stable_unique(values: list[Any]) -> list[Any]:
     result = []
     seen = set()
@@ -157,9 +222,13 @@ def _stable_unique(values: list[Any]) -> list[Any]:
     return result
 
 
-def _event_quality(run_path: Path) -> dict:
+def _event_quality(run_path: Path, data_root: Path | None = None) -> dict:
     """Count malformed/unknown records without hiding the usable records."""
-    path = run_path / "events.jsonl"
+    path = _input_file(
+        data_root or run_path,
+        run_path,
+        "events.jsonl",
+    )
     report = {
         "total_lines": 0,
         "valid_events": 0,
@@ -182,7 +251,7 @@ def _event_quality(run_path: Path) -> dict:
     for number, line in enumerate(lines, start=1):
         report["total_lines"] += 1
         try:
-            event = json.loads(line)
+            event = _strict_json_loads(line)
         except (TypeError, ValueError):
             report["malformed_lines"] += 1
             report["warnings"].append(f"line {number}: malformed JSON")
@@ -204,7 +273,7 @@ def _event_quality(run_path: Path) -> dict:
         if not event.get("run_id"):
             report["missing_run_ids"] += 1
             report["warnings"].append(f"line {number}: missing run_id")
-        event_type = event.get("event_type", event.get("event"))
+        event_type = _event_type(event)
         if event_type not in KNOWN_EVENT_TYPES:
             report["unknown_event_types"] += 1
             report["warnings"].append(f"line {number}: unknown event_type {event_type!r}")
@@ -217,13 +286,13 @@ def _normalise_score_history(raw_history: Any) -> list[dict]:
     normalised = []
     for index, item in enumerate(raw_history, start=1):
         if isinstance(item, dict):
-            score = _strict_finite_number(
+            score = _strict_score(
                 _first(item, "score", "benchmark_score", "evo_score", "y")
             )
-            raw = _strict_finite_number(
+            raw = _strict_score(
                 _first(item, "raw", "raw_score", "performance_raw")
             )
-            evo = _strict_finite_number(
+            evo = _strict_score(
                 _first(item, "evo", "evo_score", "benchmark_score", "score", "y")
             )
             gain = _strict_finite_number(
@@ -234,12 +303,18 @@ def _normalise_score_history(raw_history: Any) -> list[dict]:
             x = _strict_optional_nonnegative(
                 _first(item, "x", "coding_agent_act", "act", "step")
             )
+            status_value = _safe_identifier(
+                item.get(
+                    "evaluation_status",
+                    "complete" if score is not None else "unknown",
+                )
+            )
             point = {
                 "event_index": index,
-                "x": x if x is not None else index,
-                "act_id": item.get("act_id"),
+                "x": x,
+                "act_id": _safe_identifier(item.get("act_id")),
                 "coding_agent_act": _strict_optional_nonnegative(
-                    _first(item, "coding_agent_act", "act", "step", "x")
+                    item.get("coding_agent_act")
                 ),
                 "episode": _strict_optional_nonnegative(item.get("episode")),
                 "env_step": _strict_optional_nonnegative(item.get("env_step")),
@@ -249,18 +324,17 @@ def _normalise_score_history(raw_history: Any) -> list[dict]:
                 "raw": raw,
                 "evo": evo,
                 "gain": gain,
-                "status": item.get(
-                    "evaluation_status",
-                    "complete" if score is not None else "unknown",
+                "status": status_value or (
+                    "complete" if score is not None else "incomplete"
                 ),
             }
         elif isinstance(item, (int, float)):
-            score = _strict_finite_number(item)
+            score = _strict_score(item)
             point = {
                 "event_index": index,
-                "x": index,
+                "x": None,
                 "act_id": None,
-                "coding_agent_act": index,
+                "coding_agent_act": None,
                 "episode": None,
                 "env_step": None,
                 "token": None,
@@ -271,39 +345,82 @@ def _normalise_score_history(raw_history: Any) -> list[dict]:
                 "gain": None,
                 "status": "complete" if score is not None else "unknown",
             }
+        elif item is None:
+            normalised.append({
+                "event_index": index,
+                "x": None,
+                "act_id": None,
+                "coding_agent_act": None,
+                "episode": None,
+                "env_step": None,
+                "token": None,
+                "time_s": None,
+                "score": None,
+                "raw": None,
+                "evo": None,
+                "gain": None,
+                "status": "incomplete",
+            })
+            continue
         else:
             continue
-        if score is not None:
+        if score is not None or point["status"] in {"incomplete", "failed"}:
             normalised.append(point)
     return normalised
 
 
-def _score_point(event: dict, event_index: int, fallback_act: int) -> dict:
-    raw = _strict_finite_number(
-        _first(event, "raw_score", "performance_raw", "raw")
+def _score_point(
+    event: dict,
+    event_index: int,
+    mapped_act: int | None,
+) -> tuple[dict | None, bool]:
+    raw_value = _first(event, "raw_score", "performance_raw", "raw")
+    evo_value = _first(
+        event,
+        "evo_score",
+        "benchmark_score",
+        "score",
+        "evaluation_win_rate",
+        "evo",
     )
-    evo = _strict_finite_number(
-        _first(
-            event,
-            "evo_score",
-            "benchmark_score",
-            "score",
-            "evaluation_win_rate",
-            "evo",
+    gain_value = _first(event, "gain", "performance_gain")
+    raw = _strict_score(raw_value)
+    evo = _strict_score(evo_value)
+    gain = _strict_finite_number(gain_value)
+    invalid = (
+        (raw_value is not None and raw is None)
+        or (evo_value is not None and evo is None)
+        or (gain_value is not None and gain is None)
+    )
+    if (
+        gain is not None
+        and raw is not None
+        and evo is not None
+        and not math.isclose(
+            float(gain),
+            float(evo) - float(raw),
+            rel_tol=0.0,
+            abs_tol=1e-12,
         )
-    )
-    gain = _strict_finite_number(
-        _first(event, "gain", "performance_gain")
-    )
+    ):
+        invalid = True
+    if invalid:
+        return None, True
     if gain is None and raw is not None and evo is not None:
         gain = float(evo) - float(raw)
     coding_agent_act = _strict_optional_nonnegative(
-        event.get("coding_agent_act", fallback_act)
+        event.get("coding_agent_act", mapped_act)
+    )
+    status_value = event.get("evaluation_status")
+    status = (
+        status_value
+        if isinstance(status_value, str)
+        else ("complete" if evo is not None else "unknown")
     )
     return {
         "event_index": event_index,
         "x": coding_agent_act,
-        "act_id": event.get("act_id"),
+        "act_id": _safe_identifier(event.get("act_id")),
         "coding_agent_act": coding_agent_act,
         "episode": _strict_optional_nonnegative(event.get("episode")),
         "env_step": _strict_optional_nonnegative(event.get("env_step")),
@@ -313,17 +430,36 @@ def _score_point(event: dict, event_index: int, fallback_act: int) -> dict:
         "raw": raw,
         "evo": evo,
         "gain": gain,
-        "status": event.get(
-            "evaluation_status",
-            "complete" if evo is not None else "unknown",
-        ),
-    }
+        "status": status,
+    }, False
+
+
+def _epsilon_regularized_kl(
+    new: list[float],
+    old: list[float],
+    epsilon: float,
+) -> float:
+    support_size = len(new)
+    uniform = 1.0 / support_size
+    regularized_new = [
+        (1.0 - epsilon) * value + epsilon * uniform for value in new
+    ]
+    regularized_old = [
+        (1.0 - epsilon) * value + epsilon * uniform for value in old
+    ]
+    return sum(
+        new_value * math.log(new_value / old_value)
+        for new_value, old_value in zip(regularized_new, regularized_old)
+        if new_value > 0.0
+    )
 
 
 def _normalise_kl_decision(
     decision: Any,
     expected_kl: float,
     index: int,
+    epsilon: float | None = None,
+    verify_distribution_kl: bool = False,
 ) -> dict | None:
     if not isinstance(decision, dict):
         return None
@@ -344,10 +480,16 @@ def _normalise_kl_decision(
     new = decision.get("new_probabilities")
     probability_evidence = any(value is not None for value in (actions, old, new))
     if probability_evidence:
+        action_values = (
+            [_safe_identifier(action) for action in actions]
+            if isinstance(actions, list)
+            else []
+        )
         if (
             not isinstance(actions, list)
             or not actions
-            or len({str(action) for action in actions}) != len(actions)
+            or any(action is None for action in action_values)
+            or len(set(action_values)) != len(action_values)
             or not isinstance(old, list)
             or not isinstance(new, list)
             or len(old) != len(actions)
@@ -356,12 +498,45 @@ def _normalise_kl_decision(
             return None
         old_values = [_strict_nonnegative_number(value) for value in old]
         new_values = [_strict_nonnegative_number(value) for value in new]
-        if any(value is None for value in old_values + new_values):
+        if (
+            any(value is None or value > 1.0 for value in old_values + new_values)
+            or not math.isclose(
+                sum(old_values),
+                1.0,
+                rel_tol=0.0,
+                abs_tol=1e-9,
+            )
+            or not math.isclose(
+                sum(new_values),
+                1.0,
+                rel_tol=0.0,
+                abs_tol=1e-9,
+            )
+        ):
             return None
+        selected_action = _safe_identifier(decision.get("selected_action_id"))
+        if (
+            selected_action is None
+            or selected_action not in set(action_values)
+        ):
+            return None
+        if (
+            verify_distribution_kl
+            and epsilon is not None
+            and not math.isclose(
+                _epsilon_regularized_kl(new_values, old_values, epsilon),
+                local_kl,
+                rel_tol=0.0,
+                abs_tol=1e-9,
+            )
+        ):
+            return None
+        actions = action_values
     else:
         actions = []
         old_values = None
         new_values = None
+        selected_action = _safe_identifier(decision.get("selected_action_id"))
 
     errors = decision.get("errors", decision.get("error"))
     if isinstance(errors, list):
@@ -376,26 +551,38 @@ def _normalise_kl_decision(
             decision.get("decision_step")
         ),
         "local_policy_kl": local_kl,
-        "selected_action_id": decision.get("selected_action_id"),
+        "selected_action_id": selected_action,
         "legal_action_ids": actions,
         "old_probabilities": old_values,
         "new_probabilities": new_values,
-        "context_ref": decision.get("context_ref"),
-        "context": decision.get("context"),
-        "action_schema_version": decision.get("action_schema_version"),
-        "support_id": decision.get("support_id"),
+        "context_ref": _safe_identifier(decision.get("context_ref")),
+        "context": _json_safe(decision.get("context")),
+        "action_schema_version": _safe_identifier(
+            decision.get("action_schema_version")
+        ),
+        "support_id": _safe_identifier(decision.get("support_id")),
         "errors": error_value,
     }
 
 
-def _trapezoid_auc(points: list[dict]) -> float | None:
-    """Integrate complete score points, breaking at explicit missing values."""
+def _trapezoid_auc(
+    points: list[dict],
+    axis: str = "coding_agent_act",
+) -> float | None:
+    """Integrate complete score points on one explicit budget axis."""
     total = 0.0
     previous = None
     complete_points = 0
-    for point in points:
+    ordered = sorted(
+        (point for point in points if point.get(axis) is not None),
+        key=lambda point: (
+            float(point[axis]),
+            point.get("event_index", 0),
+        ),
+    )
+    for point in ordered:
         score = point.get("score")
-        x = point.get("x")
+        x = point.get(axis)
         if score is None or x is None:
             previous = None
             continue
@@ -403,8 +590,6 @@ def _trapezoid_auc(points: list[dict]) -> float | None:
         complete_points += 1
         if previous is not None:
             dx = current[0] - previous[0]
-            if dx < 0:
-                raise ValueError("score history x values must be non-decreasing")
             total += dx * (current[1] + previous[1]) / 2.0
         previous = current
     return total if complete_points else None
@@ -423,7 +608,14 @@ def _multi_axis_auc(points: list[dict]) -> dict[str, float | None]:
         total = 0.0
         previous = None
         complete = 0
-        for point in points:
+        ordered = sorted(
+            (point for point in points if point.get(axis) is not None),
+            key=lambda point: (
+                float(point[axis]),
+                point.get("event_index", 0),
+            ),
+        )
+        for point in ordered:
             x = point.get(axis)
             score = point.get("score")
             if x is None or score is None:
@@ -433,8 +625,6 @@ def _multi_axis_auc(points: list[dict]) -> dict[str, float | None]:
             complete += 1
             if previous is not None:
                 dx = current[0] - previous[0]
-                if dx < 0:
-                    raise ValueError(f"{axis} AUC x values must be non-decreasing")
                 total += dx * (current[1] + previous[1]) / 2.0
             previous = current
         result[name] = total if complete else None
@@ -451,89 +641,102 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
     if not isinstance(budget, dict):
         budget = metrics.get("budget") if isinstance(metrics.get("budget"), dict) else {}
     budget = dict(budget)
+    quality = {
+        "invalid_score_events": 0,
+        "invalid_policy_kl_events": 0,
+        "incomplete_policy_kl_events": 0,
+        "invalid_coding_agent_events": 0,
+        "invalid_resource_events": 0,
+        "invalid_benchmark_results": 0,
+        "invalid_budget_fields": 0,
+        "warnings": [],
+    }
+    budget_terms = (
+        "episode", "step", "token", "time", "act", "read",
+    )
+    for key, value in list(budget.items()):
+        if not isinstance(key, str) or not any(
+            term in key.lower() for term in budget_terms
+        ):
+            continue
+        normalised = _strict_optional_nonnegative(value)
+        if value is not None and normalised is None:
+            quality["invalid_budget_fields"] = quality.get(
+                "invalid_budget_fields",
+                0,
+            ) + 1
+            quality["warnings"].append(
+                f"budget field {key} is not a finite non-negative number"
+            )
+        budget[key] = normalised
 
     act_order = {}
     act_count = 0
     for event in events:
-        if event.get("event_type", event.get("event")) != "coding_agent_act":
+        if _event_type(event) != "coding_agent_act":
             continue
-        act_id = event.get("act_id")
+        act_id = _safe_identifier(event.get("act_id"))
+        if event.get("act_id") is not None and act_id is None:
+            quality["invalid_coding_agent_events"] += 1
+            quality["warnings"].append("coding_agent_act has invalid act_id")
+            continue
         if act_id is not None and act_id not in act_order:
             act_count += 1
             act_order[act_id] = act_count
 
     score_history = []
     auc_points = []
-    fallback_x = 0
+    score_events_observed = False
     for event_index, event in enumerate(events, start=1):
-        event_type = event.get("event_type", event.get("event"))
+        event_type = _event_type(event)
         if event_type not in {"act_evaluation", "benchmark_evaluation", "evaluation"}:
             continue
-        fallback_x += 1
-        act_id = event.get("act_id")
-        point = _score_point(
+        score_events_observed = True
+        act_id = _safe_identifier(event.get("act_id"))
+        point, invalid = _score_point(
             event,
             event_index,
-            act_order.get(act_id, fallback_x),
+            act_order.get(act_id),
         )
+        if invalid:
+            quality["invalid_score_events"] += 1
+            quality["warnings"].append(
+                f"score event {event_index} has invalid domain or gain"
+            )
+            continue
         if point["score"] is None:
-            if point["status"] in {"incomplete", "failed"}:
+            if point["status"] in ("incomplete", "failed"):
                 score_history.append(point)
                 auc_points.append(point)
             continue
         score_history.append(point)
         auc_points.append(point)
-    if not score_history:
+    if not score_events_observed:
+        raw_score_history = _first(
+            summary,
+            "score_history",
+            "benchmark_history",
+        )
+        if raw_score_history is None:
+            raw_score_history = _first(
+                metrics,
+                "score_history",
+                "benchmark_history",
+            )
         score_history = _normalise_score_history(
-            summary.get("score_history") or summary.get("benchmark_history")
+            raw_score_history
         )
         auc_points = list(score_history)
-    if not score_history and metric("benchmark_score", "evo_score") is not None:
-        summary_raw = _strict_finite_number(metric("raw_score", "performance_raw"))
-        summary_evo = _strict_finite_number(metric("benchmark_score", "evo_score"))
-        summary_gain = _strict_finite_number(metric("gain", "performance_gain"))
-        if (
-            summary_gain is None
-            and summary_raw is not None
-            and summary_evo is not None
-        ):
-            summary_gain = float(summary_evo) - float(summary_raw)
-        summary_point = {
-            "event_index": 1,
-            "x": _strict_optional_nonnegative(
-                budget.get("learning_coding_agent_acts", 0)
-            ),
-            "act_id": None,
-            "coding_agent_act": _strict_optional_nonnegative(
-                budget.get("learning_coding_agent_acts", 0)
-            ),
-            "episode": _strict_optional_nonnegative(
-                budget.get("learning_episodes")
-            ),
-            "env_step": _strict_optional_nonnegative(
-                budget.get("learning_env_steps")
-            ),
-            "token": _strict_optional_nonnegative(
-                budget.get("learning_total_tokens")
-            ),
-            "time_s": _strict_optional_nonnegative(
-                budget.get("learning_time_s")
-            ),
-            "score": summary_evo,
-            "raw": summary_raw,
-            "evo": summary_evo,
-            "gain": summary_gain,
-            "status": metric("evaluation_status") or "complete",
-        }
-        score_history = [summary_point]
-        auc_points = [summary_point]
-    auc_coding_agent_act = metric("auc_coding_agent_act")
-    if auc_coding_agent_act is None:
+    if score_events_observed or score_history:
         auc_coding_agent_act = _trapezoid_auc(score_history)
+    else:
+        auc_coding_agent_act = _strict_finite_number(
+            metric("auc_coding_agent_act")
+        )
 
     ig_history = []
     for index, event in enumerate(events, start=1):
-        if event.get("event_type", event.get("event")) != "policy_kl_trace":
+        if _event_type(event) != "policy_kl_trace":
             continue
         trace = event.get("trace")
         values = []
@@ -559,6 +762,48 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
         decisions = event.get("decisions")
         decisions_present = "decisions" in event
         normalised_decisions = []
+        epsilon = _strict_finite_number(event.get("epsilon"))
+        probability_evidence = (
+            isinstance(decisions, list)
+            and any(
+                isinstance(decision, dict)
+                and any(
+                    key in decision
+                    for key in (
+                        "legal_action_ids",
+                        "old_probabilities",
+                        "new_probabilities",
+                    )
+                )
+                for decision in decisions
+            )
+        )
+        canonical_metadata_claimed = any(
+            key in event
+            for key in (
+                "estimand",
+                "direction",
+                "log_base",
+                "epsilon",
+                "rollout_source",
+            )
+        )
+        canonical_metadata_valid = (
+            isinstance(event.get("estimand"), str)
+            and bool(event.get("estimand"))
+            and event.get("direction") == "new||old"
+            and event.get("log_base") == "e"
+            and event.get("rollout_source") == "new_policy"
+            and epsilon is not None
+            and 0.0 < float(epsilon) < 1.0
+        )
+        canonical_required = (
+            probability_evidence or canonical_metadata_claimed
+        )
+        metadata_invalid = canonical_required and not canonical_metadata_valid
+        verify_distribution_kl = (
+            canonical_metadata_valid and probability_evidence
+        )
         if decisions_present:
             aligned = (
                 aligned
@@ -575,22 +820,46 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
                         decision,
                         value,
                         decision_index,
+                        float(epsilon) if verify_distribution_kl else None,
+                        verify_distribution_kl,
                     )
                     if normalised is None:
                         aligned = False
                         break
                     normalised_decisions.append(normalised)
-        declared_status = event.get("measurement_status")
-        status_allows_complete = (
-            declared_status == "complete"
-            if decisions_present
-            else declared_status in {None, "complete"}
+        if metadata_invalid:
+            aligned = False
+        declared_status_value = event.get(
+            "measurement_status",
+            event.get("status"),
         )
+        declared_status = (
+            declared_status_value
+            if isinstance(declared_status_value, str)
+            else None
+        )
+        status_field_present = (
+            "measurement_status" in event or "status" in event
+        )
+        if status_field_present and declared_status is None:
+            status_allows_complete = False
+        elif decisions_present:
+            status_allows_complete = declared_status == "complete"
+        else:
+            status_allows_complete = declared_status in (None, "complete")
         complete = (
             valid_trace
             and aligned
             and status_allows_complete
         )
+        if not complete:
+            if declared_status == "incomplete" and not metadata_invalid:
+                quality["incomplete_policy_kl_events"] += 1
+            else:
+                quality["invalid_policy_kl_events"] += 1
+            quality["warnings"].append(
+                f"policy_kl_trace episode {event.get('episode', index)!r} is incomplete or invalid"
+            )
         trajectory_kl_episode = sum(values) if complete else None
         if (
             trajectory_kl_episode is not None
@@ -598,6 +867,10 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
         ):
             complete = False
             trajectory_kl_episode = None
+            quality["invalid_policy_kl_events"] += 1
+            quality["warnings"].append(
+                f"policy_kl_trace episode {event.get('episode', index)!r} overflowed"
+            )
         if complete:
             display_status = "complete"
         elif (
@@ -616,42 +889,56 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
         metadata = event.get("metadata")
         if not isinstance(metadata, dict):
             metadata = {}
+        opponent = _first(
+            event,
+            "opponent_name",
+            "opponent",
+        ) or _first(metadata, "opponent_name", "opponent")
+        player = _first(
+            event,
+            "player_id",
+            "agent_player_id",
+        )
+        if player is None:
+            player = _first(metadata, "player_id", "agent_player_id")
+        episode_value = _strict_optional_nonnegative(
+            event.get("episode", index)
+        )
+        decision_steps_value = _strict_optional_nonnegative(steps)
         ig_history.append({
-            "episode": event.get("episode", index),
+            "episode": episode_value,
             "trajectory_kl_episode": trajectory_kl_episode,
             "mean_local_policy_kl": mean_local_policy_kl,
             "ig": trajectory_kl_episode,
-            "decision_steps": steps,
+            "decision_steps": decision_steps_value,
             "status": display_status,
-            "estimand": event.get("estimand", "legacy_unspecified"),
-            "direction": event.get("direction"),
-            "log_base": event.get("log_base"),
-            "rollout_source": event.get("rollout_source"),
+            "estimand": _safe_identifier(
+                event.get("estimand", "legacy_unspecified")
+            ) or "legacy_unspecified",
+            "direction": _safe_identifier(event.get("direction")),
+            "log_base": _safe_identifier(event.get("log_base")),
+            "rollout_source": _safe_identifier(event.get("rollout_source")),
             "epsilon": _strict_finite_number(event.get("epsilon")),
-            "version_before": event.get("version_before"),
-            "version_after": event.get("version_after"),
-            "opponent_name": _first(
-                event,
-                "opponent_name",
-                "opponent",
-            ) or _first(metadata, "opponent_name", "opponent"),
+            "kl_mode": (
+                "canonical_new_policy"
+                if canonical_metadata_valid
+                else ("invalid_metadata" if metadata_invalid else "legacy_unspecified")
+            ),
+            "version_before": _safe_identifier(event.get("version_before")),
+            "version_after": _safe_identifier(event.get("version_after")),
+            "opponent_name": _safe_identifier(opponent),
             "seed": (
                 event.get("seed")
                 if event.get("seed") is not None
                 else metadata.get("seed")
             ),
-            "player_id": _first(
-                event,
-                "player_id",
-                "agent_player_id",
-            ) if _first(event, "player_id", "agent_player_id") is not None
-            else _first(metadata, "player_id", "agent_player_id"),
-            "errors": (
+            "player_id": _safe_identifier(player),
+            "errors": _json_safe(
                 event.get("errors")
                 if isinstance(event.get("errors"), list)
                 else []
             ),
-            "metadata": metadata,
+            "metadata": _json_safe(metadata),
             "decisions": normalised_decisions if complete else [],
         })
 
@@ -669,67 +956,100 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
             [point.get("status") for point in ig_history]
         ),
     }
+    kl_modes = {point.get("kl_mode") for point in ig_history}
+    if kl_modes == {"canonical_new_policy"}:
+        trajectory_kl_mode = "canonical_new_policy"
+    elif not kl_modes or kl_modes == {"legacy_unspecified"}:
+        trajectory_kl_mode = "legacy_unspecified"
+    else:
+        trajectory_kl_mode = "mixed"
 
     occupancy_history = []
     for index, event in enumerate(events, start=1):
-        if event.get("event_type", event.get("event")) != "occupancy":
+        if _event_type(event) != "occupancy":
             continue
         shift = _first(event, "occupancy_shift", "shift", "kl")
         state_ids = event.get("state_ids")
         occupancy_history.append({
-            "episode": event.get("episode", index),
+            "episode": _strict_optional_nonnegative(
+                event.get("episode", index)
+            ),
             "shift": _strict_optional_nonnegative(shift),
-            "state_count": event.get("state_count", len(state_ids) if isinstance(state_ids, list) else None),
-            "reference_state_count": event.get("reference_state_count"),
+            "state_count": _strict_optional_nonnegative(
+                event.get(
+                    "state_count",
+                    len(state_ids) if isinstance(state_ids, list) else None,
+                )
+            ),
+            "reference_state_count": _strict_optional_nonnegative(
+                event.get("reference_state_count")
+            ),
         })
 
     coding_agent_history = []
     observed_act = 0
     for event_index, event in enumerate(events, start=1):
-        if event.get("event_type", event.get("event")) != "coding_agent_act":
+        if _event_type(event) != "coding_agent_act":
+            continue
+        act_id = _safe_identifier(event.get("act_id"))
+        if event.get("act_id") is not None and act_id is None:
             continue
         observed_act += 1
+        numeric_fields = {
+            "coding_agent_act": event.get(
+                "coding_agent_act",
+                observed_act,
+            ),
+            "tool_call_count": event.get("tool_call_count"),
+            "prompt_tokens": event.get("prompt_tokens"),
+            "completion_tokens": event.get("completion_tokens"),
+            "total_tokens": event.get("total_tokens"),
+            "elapsed_time_s": event.get("elapsed_time_s"),
+        }
+        normalised_fields = {
+            key: _strict_optional_nonnegative(value)
+            for key, value in numeric_fields.items()
+        }
+        invalid_fields = [
+            key
+            for key, value in numeric_fields.items()
+            if value is not None and normalised_fields[key] is None
+        ]
+        if invalid_fields:
+            quality["invalid_coding_agent_events"] += 1
+            quality["warnings"].append(
+                f"coding_agent_act event {event_index} has invalid "
+                + ", ".join(invalid_fields)
+            )
         coding_agent_history.append({
             "event_index": event_index,
-            "coding_agent_act": _strict_optional_nonnegative(
-                event.get("coding_agent_act", observed_act)
-            ),
-            "act_id": event.get("act_id"),
-            "provider": event.get("provider"),
-            "status": event.get("status"),
-            "version_before": event.get("version_before"),
-            "version_after": event.get("version_after"),
+            "coding_agent_act": normalised_fields["coding_agent_act"],
+            "act_id": act_id,
+            "provider": _safe_identifier(event.get("provider")),
+            "status": _safe_identifier(event.get("status")),
+            "version_before": _safe_identifier(event.get("version_before")),
+            "version_after": _safe_identifier(event.get("version_after")),
             "changed_files": (
                 event.get("changed_files")
                 if isinstance(event.get("changed_files"), list)
                 else []
             ),
-            "tool_call_count": _strict_optional_nonnegative(
-                event.get("tool_call_count")
-            ),
-            "prompt_tokens": _strict_optional_nonnegative(
-                event.get("prompt_tokens")
-            ),
-            "completion_tokens": _strict_optional_nonnegative(
-                event.get("completion_tokens")
-            ),
-            "total_tokens": _strict_optional_nonnegative(
-                event.get("total_tokens")
-            ),
-            "token_accuracy": event.get("token_accuracy"),
-            "elapsed_time_s": _strict_optional_nonnegative(
-                event.get("elapsed_time_s")
-            ),
-            "started_at": event.get("started_at"),
-            "finished_at": event.get("finished_at"),
-            "raw_output_ref": event.get("raw_output_ref"),
-            "error": event.get("error"),
+            "tool_call_count": normalised_fields["tool_call_count"],
+            "prompt_tokens": normalised_fields["prompt_tokens"],
+            "completion_tokens": normalised_fields["completion_tokens"],
+            "total_tokens": normalised_fields["total_tokens"],
+            "token_accuracy": _safe_identifier(event.get("token_accuracy")),
+            "elapsed_time_s": normalised_fields["elapsed_time_s"],
+            "started_at": _safe_identifier(event.get("started_at")),
+            "finished_at": _safe_identifier(event.get("finished_at")),
+            "raw_output_ref": _safe_identifier(event.get("raw_output_ref")),
+            "error": _safe_identifier(event.get("error")),
         })
 
     resource_events = [
         (event_index, event)
         for event_index, event in enumerate(events, start=1)
-        if event.get("event_type", event.get("event")) == "resource"
+        if _event_type(event) == "resource"
     ]
     first_timestamp = next(
         (
@@ -752,31 +1072,94 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
             time_s = float(timestamp) - first_timestamp
         else:
             time_s = None
+        raw_resource_fields = {
+            "cpu_percent": _first(event, "cpu_percent", "cpu_pct"),
+            "rss_mb": event.get("rss_mb"),
+            "vms_mb": event.get("vms_mb"),
+            "gpu_util": event.get("gpu_util"),
+            "gpu_mem_mb": event.get("gpu_mem_mb"),
+        }
+        resource_fields = {
+            key: _strict_optional_nonnegative(value)
+            for key, value in raw_resource_fields.items()
+        }
+        invalid_fields = [
+            key
+            for key, value in raw_resource_fields.items()
+            if value is not None and resource_fields[key] is None
+        ]
+        raw_time = _first(event, "time_s", "wall_time_s")
+        if raw_time is not None and explicit_time is None:
+            invalid_fields.append("time_s")
+        if event.get("timestamp") is not None and timestamp is None:
+            invalid_fields.append("timestamp")
+        if time_s is not None and time_s < 0:
+            invalid_fields.append("derived time_s")
+            time_s = None
+        if invalid_fields:
+            quality["invalid_resource_events"] += 1
+            quality["warnings"].append(
+                f"resource event {event_index} has invalid "
+                + ", ".join(invalid_fields)
+            )
         resource_history.append({
             "event_index": event_index,
             "timestamp": timestamp,
             "time_s": time_s,
-            "cpu_percent": _strict_optional_nonnegative(
-                _first(event, "cpu_percent", "cpu_pct")
-            ),
-            "rss_mb": _strict_optional_nonnegative(event.get("rss_mb")),
-            "vms_mb": _strict_optional_nonnegative(event.get("vms_mb")),
-            "gpu_util": _strict_optional_nonnegative(event.get("gpu_util")),
-            "gpu_mem_mb": _strict_optional_nonnegative(
-                event.get("gpu_mem_mb")
-            ),
+            **resource_fields,
         })
 
-    event_counts = Counter(event.get("event_type", event.get("event", "unknown")) for event in events)
-    benchmark_score = metric("benchmark_score", "evo_score")
-    raw_score = metric("raw_score", "performance_raw")
-    evo_score = metric("evo_score", "performance_evo", "benchmark_score")
-    gain = metric("gain", "performance_gain")
+    event_counts = Counter(_event_type(event) or "invalid" for event in events)
+    benchmark_score = _strict_score(metric("benchmark_score", "evo_score"))
+    raw_score = _strict_score(metric("raw_score", "performance_raw"))
+    evo_score = _strict_score(
+        metric("evo_score", "performance_evo", "benchmark_score")
+    )
+    gain = _strict_finite_number(metric("gain", "performance_gain"))
+    if (
+        gain is not None
+        and raw_score is not None
+        and evo_score is not None
+        and not math.isclose(
+            float(gain),
+            float(evo_score) - float(raw_score),
+            rel_tol=0.0,
+            abs_tol=1e-12,
+        )
+    ):
+        gain = None
     if gain is None and raw_score is not None and evo_score is not None:
         gain = float(evo_score) - float(raw_score)
+    benchmark_results_value = summary.get("benchmark_results", [])
+    if not isinstance(benchmark_results_value, list):
+        quality["invalid_benchmark_results"] += 1
+        quality["warnings"].append("benchmark_results is not a list")
+        benchmark_results = []
+    else:
+        benchmark_results = []
+        for result in benchmark_results_value:
+            if not isinstance(result, dict):
+                quality["invalid_benchmark_results"] += 1
+                quality["warnings"].append(
+                    "benchmark_results contains a non-object record"
+                )
+                continue
+            benchmark_results.append(_json_safe(result))
     status = metric("evaluation_status")
-    if status is None:
+    if not isinstance(status, str):
         status = "complete" if benchmark_score is not None else "unknown"
+    score_axes = (
+        "coding_agent_act",
+        "episode",
+        "env_step",
+        "token",
+        "time_s",
+    )
+    score_history_has_explicit_axis = any(
+        point.get(axis) is not None
+        for point in score_history
+        for axis in score_axes
+    )
     return {
         "benchmark_score": benchmark_score,
         "raw_score": raw_score,
@@ -787,15 +1170,17 @@ def derive_research(summary: dict, metrics: dict, events: list[dict]) -> dict:
         "evaluation_status": status,
         "budget": budget,
         "score_history": score_history,
+        "score_history_has_explicit_axis": score_history_has_explicit_axis,
         "ig_history": ig_history,
+        "trajectory_kl_mode": trajectory_kl_mode,
         "ig_filters": ig_filters,
         "occupancy_history": occupancy_history,
         "coding_agent_history": coding_agent_history,
         "resource_history": resource_history,
-        "benchmark_results": summary.get("benchmark_results", []),
+        "benchmark_results": benchmark_results,
         "event_counts": dict(event_counts),
         "raw_event_count": len(events),
-        "quality": summary.get("event_quality", {}),
+        "quality": quality,
     }
 
 
@@ -804,7 +1189,8 @@ def load_registry(data_dir: Path) -> list:
     if not path.exists():
         return []
     try:
-        return tomllib.loads(path.read_text()).get("runs", [])
+        runs = tomllib.loads(path.read_text()).get("runs", [])
+        return runs if isinstance(runs, list) else []
     except (OSError, tomllib.TOMLDecodeError):
         return []
 
@@ -818,8 +1204,10 @@ def discover_entries(data_dir: Path) -> list[dict]:
     for summary_path in sorted(runs_root.rglob("summary.json")):
         run_path = summary_path.parent
         try:
-            summary = json.loads(summary_path.read_text())
-        except (OSError, json.JSONDecodeError):
+            summary = _strict_json_loads(summary_path.read_text())
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(summary, dict):
             continue
         try:
             relative = str(run_path.relative_to(data_dir))
@@ -840,40 +1228,80 @@ def discover_entries(data_dir: Path) -> list[dict]:
     return entries
 
 
+def _contained_path(root: Path, relative: Any) -> Path:
+    if not isinstance(relative, str):
+        raise ValueError("path must be a string")
+    root = root.resolve()
+    candidate = (root / relative).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("path escapes configured root") from exc
+    return candidate
+
+
 def load_run(data_dir: Path, entry: dict) -> RunData:
-    run_path = data_dir / entry["path"]
+    run_path = _contained_path(Path(data_dir), entry.get("path"))
     raw_summary = {}
-    summary_path = run_path / "summary.json"
+    summary_path = _input_file(Path(data_dir), run_path, "summary.json")
     if summary_path.exists():
         try:
-            raw_summary = json.loads(summary_path.read_text())
-        except (OSError, json.JSONDecodeError):
+            raw_summary = _strict_json_loads(summary_path.read_text())
+        except (OSError, ValueError, TypeError):
             pass
+    if not isinstance(raw_summary, dict):
+        raw_summary = {}
     raw_metadata = {}
-    metadata_path = run_path / "run.toml"
+    metadata_path = _input_file(Path(data_dir), run_path, "run.toml")
     if metadata_path.exists():
         try:
             raw_metadata = tomllib.loads(metadata_path.read_text())
         except (OSError, tomllib.TOMLDecodeError):
             pass
-    metrics = dict(entry.get("summary", {}))
+    if not isinstance(raw_metadata, dict):
+        raw_metadata = {}
+    entry_summary = entry.get("summary")
+    metrics = dict(entry_summary) if isinstance(entry_summary, dict) else {}
     for key, value in raw_summary.items():
         if key not in {"budget", "elo_history", "h2h"}:
             metrics[key] = value
-    research = derive_research(raw_summary, metrics, _load_events(run_path))
-    research["quality"] = _event_quality(run_path)
+    events = _load_events(run_path, Path(data_dir))
+    research = derive_research(raw_summary, metrics, events)
+    event_quality = _event_quality(run_path, Path(data_dir))
+    derivation_quality = research.get("quality", {})
+    invalid_derived = sum(
+        value
+        for key, value in derivation_quality.items()
+        if key.startswith("invalid_") and isinstance(value, int)
+    )
+    event_quality["invalid_events"] += invalid_derived
+    for key, value in derivation_quality.items():
+        if key == "warnings":
+            event_quality["warnings"].extend(value)
+        elif key not in event_quality:
+            event_quality[key] = value
+    research["quality"] = event_quality
+    run_id = _safe_identifier(entry.get("run_id"))
+    game = _safe_identifier(entry.get("game"))
+    agent = _safe_identifier(entry.get("agent"))
+    if not run_id or not game or not agent:
+        raise ValueError("run_id, game, and agent must be scalar identifiers")
     run = RunData(
-        run_id=entry["run_id"],
-        game=entry["game"],
-        agent=entry["agent"],
-        type=entry.get("type", "eval"),
+        run_id=run_id,
+        game=game,
+        agent=agent,
+        type=_safe_identifier(entry.get("type")) or "eval",
         path=entry["path"],
-        created=entry.get("created", raw_summary.get("created", "")),
-        git_commit=entry.get("git_commit", raw_summary.get("git_commit", "")),
+        created=_safe_identifier(
+            entry.get("created", raw_summary.get("created", ""))
+        ) or "",
+        git_commit=_safe_identifier(
+            entry.get("git_commit", raw_summary.get("git_commit", ""))
+        ) or "",
         metrics=metrics,
         raw_summary=raw_summary,
         raw_metadata=raw_metadata,
-        events=_load_events(run_path),
+        events=events,
     )
     run.research = research
     return run
@@ -924,14 +1352,40 @@ def _path_segment(value: Any) -> str:
         for character in text
     )
     safe = safe.strip(".-")
-    return safe or "unknown"
+    reserved = {
+        "index.html", "compare.html", "data.json", "assets", "runs",
+    }
+    if safe == text and safe not in {".", ".."} and safe not in reserved:
+        return safe
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
+    return f"{(safe or 'value')[:64]}--{digest}"
+
+
+def _game_href(game: str) -> str:
+    return f"{_path_segment(game)}/index.html"
+
+
+def _agent_href(game: str, agent: str) -> str:
+    return (
+        f"{_path_segment(game)}/{_path_segment(agent)}/index.html"
+    )
 
 
 def _run_href(run: RunData) -> str:
-    return "/".join(
-        _path_segment(value)
-        for value in (run.game, run.agent, "runs", run.run_id)
-    ) + "/index.html"
+    return (
+        f"{_path_segment(run.game)}/{_path_segment(run.agent)}/runs/"
+        f"{_path_segment(run.run_id)}/index.html"
+    )
+
+
+def _output_path(output: Path, filename: str) -> Path:
+    root = output.resolve()
+    candidate = (root / filename).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("generated route escapes output directory") from exc
+    return candidate
 
 
 def _dashboard(runs: list[RunData]) -> dict:
@@ -941,7 +1395,7 @@ def _dashboard(runs: list[RunData]) -> dict:
     ig_series = []
     for run in runs:
         scores = run.research["score_history"]
-        if scores:
+        if scores and run.research.get("score_history_has_explicit_axis"):
             score_series.append({
                 "label": f"{run.agent} · {run.run_id[:8]}",
                 "data": [{"x": p["x"], "y": p["score"]} for p in scores],
@@ -999,7 +1453,19 @@ var charts={};
 function color(i){return palette[i%palette.length]}
 function finite(value){return typeof value==='number'&&Number.isFinite(value)}
 function axes(){return{grid:{color:'rgba(145,163,181,.12)'},ticks:{color:'#8b9aad',font:{size:11}}}}
-function tooltip(){return{backgroundColor:'#15202b',titleColor:'#f4f0e7',bodyColor:'#aab7c5',borderColor:'rgba(145,163,181,.25)',borderWidth:1,padding:11,cornerRadius:8}}
+function tooltip(){return{
+ backgroundColor:'#15202b',titleColor:'#f4f0e7',bodyColor:'#aab7c5',
+ borderColor:'rgba(145,163,181,.25)',borderWidth:1,padding:11,cornerRadius:8,
+ callbacks:{afterBody:function(items){
+  if(!items||!items.length)return[];
+  var raw=items[0].raw||{};
+  var lines=[];
+  if(raw.actId)lines.push('act: '+raw.actId);
+  if(raw.status)lines.push('status: '+raw.status);
+  if(raw.eventIndex)lines.push('event: '+raw.eventIndex);
+  return lines;
+ }}
+}}
 function destroy(id){if(charts[id]){charts[id].destroy();delete charts[id]}}
 function dataset(value,index){
  var c=value.color||color(index);
@@ -1072,15 +1538,20 @@ window.AgentBench.multiAxisScore=function(config){
     {key:'gain',name:'gain',color:color(runIndex*3+2),axis:'gain'}
    ].forEach(function(metric){
     var points=[];
+    var finiteCount=0;
     (run.points||[]).forEach(function(point){
      var y=point[metric.key];
      if(!finite(y)&&metric.fallback)y=point[metric.fallback];
-     if(finite(point[axis])&&finite(y)){
-      points.push({x:point[axis],y:y,eventIndex:point.event_index||0});
+     if(finite(point[axis])){
+      if(finite(y))finiteCount+=1;
+      points.push({
+       x:point[axis],y:finite(y)?y:null,eventIndex:point.event_index||0,
+       actId:point.act_id||null,status:point.status||null
+      });
      }
     });
     points.sort(function(a,b){return a.x-b.x||a.eventIndex-b.eventIndex});
-    if(points.length){
+    if(finiteCount){
      series.push({
       label:run.label+' · '+metric.name,data:points,color:metric.color,
       yAxisID:metric.axis
@@ -1136,12 +1607,36 @@ window.AgentBench.episodeExplorer=function(config){
   var value=point[key]===null||point[key]===undefined?'unknown':String(point[key]);
   return value===control.value;
  }
- function selectedEpisode(){
-  var filtered=episodes.filter(function(point){
-   return matches(point,episodeFilter,'episode')&&
-    matches(point,opponentFilter,'opponent_name')&&
+ function matchingMetadata(){
+  return episodes.filter(function(point){
+   return matches(point,opponentFilter,'opponent_name')&&
     matches(point,playerFilter,'player_id')&&
     matches(point,statusFilter,'status');
+  });
+ }
+ function repopulateEpisodes(){
+  if(!episodeFilter)return;
+  var current=episodeFilter.value;
+  var candidates=matchingMetadata();
+  var values=[];
+  candidates.forEach(function(point){
+   var value=String(point.episode);
+   if(values.indexOf(value)<0)values.push(value);
+  });
+  episodeFilter.textContent='';
+  var allOption=document.createElement('option');
+  allOption.value='';allOption.textContent='all episodes';
+  episodeFilter.appendChild(allOption);
+  values.forEach(function(value){
+   var option=document.createElement('option');
+   option.value=value;option.textContent=value;
+   episodeFilter.appendChild(option);
+  });
+  episodeFilter.value=values.indexOf(current)>=0?current:(values[0]||'');
+ }
+ function selectedEpisode(){
+  var filtered=matchingMetadata().filter(function(point){
+   return matches(point,episodeFilter,'episode');
   });
   return filtered.length?filtered[0]:null;
  }
@@ -1163,6 +1658,10 @@ window.AgentBench.episodeExplorer=function(config){
   window.AgentBench.distributionChart(config.distributionCanvasId,selected);
   text(config.selectedActionId,selected&&selected.selected_action_id);
   text(config.supportId,selected&&selected.legal_action_ids&&selected.legal_action_ids.join(', '));
+  text(config.supportIdentityId,selected&&selected.support_id);
+  text(config.schemaId,selected&&selected.action_schema_version);
+  text(config.oldProbabilitiesId,selected&&selected.old_probabilities&&selected.old_probabilities.join(', '));
+  text(config.newProbabilitiesId,selected&&selected.new_probabilities&&selected.new_probabilities.join(', '));
   text(config.contextId,selected&&(selected.context_ref||(
    selected.context?JSON.stringify(selected.context,null,2):null
   )));
@@ -1188,13 +1687,16 @@ window.AgentBench.episodeExplorer=function(config){
    ):'No matching episode');
   renderDecision(point);
  }
- [episodeFilter,opponentFilter,playerFilter,statusFilter].forEach(function(control){
-  if(control)control.addEventListener('change',render);
+ if(episodeFilter)episodeFilter.addEventListener('change',render);
+ [opponentFilter,playerFilter,statusFilter].forEach(function(control){
+  if(control)control.addEventListener('change',function(){
+   repopulateEpisodes();render();
+  });
  });
  if(decisionSelect)decisionSelect.addEventListener('change',function(){
   renderDecision(selectedEpisode());
  });
- render();
+ repopulateEpisodes();render();
 };
 })();"""
 
@@ -1206,7 +1708,19 @@ def build_site(data_dir, output, template_dir=None):
     output = Path(output)
     template_dir = Path(template_dir) if template_dir else Path(__file__).resolve().parent / "templates"
     registry = load_registry(data_dir) or discover_entries(data_dir)
-    runs = sorted([load_run(data_dir, entry) for entry in registry], key=lambda run: run.created, reverse=True)
+    loaded_runs = []
+    for entry in registry:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            loaded_runs.append(load_run(data_dir, entry))
+        except (KeyError, TypeError, ValueError):
+            continue
+    runs = sorted(
+        loaded_runs,
+        key=lambda run: run.created,
+        reverse=True,
+    )
     games = group_by_game(runs)
     compare = load_compare(data_dir)
     dashboard = _dashboard(runs)
@@ -1219,7 +1733,11 @@ def build_site(data_dir, output, template_dir=None):
         # Mark the JSON safe after escaping characters that can terminate a
         # script element.  A plain string would be HTML-escaped by Jinja and
         # produce ``&#34;`` inside executable chart configuration.
-        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        encoded = json.dumps(
+            _json_safe(value),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
         encoded = encoded.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
         return Markup(encoded)
 
@@ -1227,6 +1745,8 @@ def build_site(data_dir, output, template_dir=None):
         fmt_num=_fmt_num,
         fmt_pct=_fmt_pct,
         status_class=_status_class,
+        game_href=_game_href,
+        agent_href=_agent_href,
         run_href=_run_href,
         tojson=tojson,
     )
@@ -1234,6 +1754,8 @@ def build_site(data_dir, output, template_dir=None):
     (output / "assets").mkdir(exist_ok=True)
     (output / "assets" / "charts.js").write_text(CHARTS_JS)
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+    generated_routes = set()
 
     def render(template_name, filename, depth=0, **extra):
         template = env.get_template(template_name)
@@ -1248,16 +1770,42 @@ def build_site(data_dir, output, template_dir=None):
             "dashboard": dashboard,
             **extra,
         }
-        path = output / filename
+        path = _output_path(output, filename)
+        route_key = str(path)
+        if route_key in generated_routes:
+            raise ValueError(f"duplicate generated route: {filename}")
+        generated_routes.add(route_key)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(template.render(**context))
 
     render("index.html", "index.html")
     for game_name, game in sorted(games.items()):
-        render("game.html", f"{game_name}/index.html", depth=1, game=game, game_runs=game.runs)
+        render(
+            "game.html",
+            _game_href(game_name),
+            depth=1,
+            game=game,
+            game_runs=game.runs,
+        )
         for agent in sorted(game.agents):
             agent_runs = sorted([run for run in game.runs if run.agent == agent], key=lambda run: run.created)
-            render("agent.html", f"{game_name}/{agent}/index.html", depth=2, game=game, agent=agent, agent_runs=agent_runs)
+            render(
+                "agent.html",
+                _agent_href(game_name, agent),
+                depth=2,
+                game=game,
+                agent=agent,
+                agent_runs=agent_runs,
+                agent_score_payload=[
+                    {
+                        "label": run.run_id[:8],
+                        "raw_score": run.raw_score,
+                        "points": run.research.get("score_history", []),
+                    }
+                    for run in agent_runs
+                    if run.research.get("score_history")
+                ],
+            )
             for run in agent_runs:
                 render(
                     "run.html",
@@ -1270,7 +1818,7 @@ def build_site(data_dir, output, template_dir=None):
                 )
     render("compare.html", "compare.html")
 
-    (output / "data.json").write_text(json.dumps({
+    public_payload = {
         "runs": [_public_run(run) for run in runs],
         "games": {name: {"agents": game.agents, "run_count": len(game.runs)} for name, game in games.items()},
         "dashboard": {
@@ -1281,7 +1829,13 @@ def build_site(data_dir, output, template_dir=None):
             "ig_series": dashboard["ig_series"],
         },
         "compare": compare,
-    }, indent=2, ensure_ascii=False, allow_nan=False))
+    }
+    (output / "data.json").write_text(json.dumps(
+        _json_safe(public_payload),
+        indent=2,
+        ensure_ascii=False,
+        allow_nan=False,
+    ))
     print(f"Built: {len(runs)} runs, {len(games)} games -> {output}", file=sys.stderr)
 
 

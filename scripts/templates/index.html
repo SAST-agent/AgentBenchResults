@@ -3,6 +3,8 @@
 {% set latest = dashboard.latest %}
 {% set lr = dashboard.latest_research %}
 {% set budget = lr.get('budget', {}) %}
+{% set kl_mode = lr.get('trajectory_kl_mode', 'legacy_unspecified') %}
+{% set kl_unit = 'nats' if kl_mode == 'canonical_new_policy' else 'legacy KL units' %}
 <section class="hero">
   <div>
     <p class="eyebrow">Experiment observatory</p>
@@ -31,10 +33,10 @@
     {% else %}<div class="chart-empty">{{ icon('alert', 'icon-lg') }}<div>No complete score history yet.<br><span class="note">CI will not interpolate incomplete evaluations.</span></div></div>{% endif %}
   </article>
   <article class="panel">
-    <div class="panel-header"><div><h2 class="panel-title">{{ icon('spark') }} Policy change</h2><p class="panel-subtitle">Per-event estimand and rollout provenance are preserved · incomplete episodes remain gaps</p></div><div class="panel-meta">Trajectory KL estimate<br>nats / episode</div></div>
+    <div class="panel-header"><div><h2 class="panel-title">{{ icon('spark') }} Policy change</h2><p class="panel-subtitle">Per-event estimand and rollout provenance are preserved · incomplete episodes remain gaps</p></div><div class="panel-meta">Trajectory KL estimate<br>{{ kl_unit }} / episode</div></div>
     {% if dashboard.ig_series %}<div class="chart-wrap short"><canvas id="igChart" aria-label="Trajectory KL per episode"></canvas></div>
-    <script>(function(){AgentBench.scatterChart('igChart', {{ tojson(dashboard.ig_series) }},{scales:{x:{title:{display:true,text:'episode',color:'#8b9aad'}},y:{beginAtZero:true,title:{display:true,text:'nats / episode',color:'#8b9aad'}}}})})();</script>
-    {% if lr.get('ig_history') %}<div class="table-scroll"><table class="data-table"><thead><tr><th>Episode</th><th>Trajectory KL<br><span class="text-quiet">nats / episode</span></th><th>Mean local policy KL<br><span class="text-quiet">nats / decision</span></th><th>Steps</th><th>Estimand</th><th>Status</th></tr></thead><tbody>{% for point in lr.get('ig_history') %}<tr><td class="mono">{{ point.episode }}</td><td class="mono text-mint">{% if point.trajectory_kl_episode is none %}<span class="missing">missing</span>{% else %}{{ fmt_num(point.trajectory_kl_episode) }}{% endif %}</td><td class="mono">{% if point.mean_local_policy_kl is none %}<span class="missing">missing</span>{% else %}{{ fmt_num(point.mean_local_policy_kl) }}{% endif %}</td><td class="mono">{{ fmt_num(point.decision_steps) }}</td><td class="mono">{{ point.estimand }}</td><td><span class="status status-{{ status_class(point.status) }}">{{ point.status }}</span></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+    <script>(function(){AgentBench.scatterChart('igChart', {{ tojson(dashboard.ig_series) }},{scales:{x:{title:{display:true,text:'episode',color:'#8b9aad'}},y:{beginAtZero:true,title:{display:true,text:'{{ kl_unit }} / episode',color:'#8b9aad'}}}})})();</script>
+    {% if lr.get('ig_history') %}<div class="table-scroll"><table class="data-table"><thead><tr><th>Episode</th><th>Trajectory KL<br><span class="text-quiet">{{ kl_unit }} / episode</span></th><th>Mean local policy KL<br><span class="text-quiet">{{ kl_unit }} / decision</span></th><th>Steps</th><th>Estimand</th><th>Status</th></tr></thead><tbody>{% for point in lr.get('ig_history') %}<tr><td class="mono">{{ point.episode if point.episode is not none else 'unknown' }}</td><td class="mono text-mint">{% if point.trajectory_kl_episode is none %}<span class="missing">missing</span>{% else %}{{ fmt_num(point.trajectory_kl_episode) }}{% endif %}</td><td class="mono">{% if point.mean_local_policy_kl is none %}<span class="missing">missing</span>{% else %}{{ fmt_num(point.mean_local_policy_kl) }}{% endif %}</td><td class="mono">{{ fmt_num(point.decision_steps) }}</td><td class="mono">{{ point.estimand }}</td><td><span class="status status-{{ status_class(point.status) }}">{{ point.status }}</span></td></tr>{% endfor %}</tbody></table></div>{% endif %}
     {% else %}<div class="chart-empty">{{ icon('database', 'icon-lg') }}<div>No policy trace events found.<br><span class="note">Raw <code>policy_kl_trace</code> remains optional per run.</span></div></div>{% endif %}
   </article>
 </section>
