@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block content %}
+{% set research = run.research %}
+{% set budget = research.get('budget', {}) %}
+{% set filters = research.get('ig_filters', {}) %}
+{% set ns = namespace(decisions=0) %}{% for episode in research.get('ig_history', []) %}{% set ns.decisions = ns.decisions + episode.get('decisions', [])|length %}{% endfor %}
+<nav class="breadcrumb" aria-label="Breadcrumb">
+  <a href="{{ '../' * depth }}index.html">Dashboard</a><span>/</span>
+  <a href="{{ '../' * depth }}{{ run.game }}/index.html">{{ run.game }}</a><span>/</span>
+  <a href="{{ '../' * depth }}{{ run.game }}/{{ run.agent }}/index.html">{{ run.agent }}</a><span>/</span>
+  <span>{{ run.run_id }}</span>
+</nav>
+<section class="hero">
+  <div>
+    <p class="eyebrow">First-hand run evidence</p>
+    <h1>Run {{ run.run_id }}</h1>
+    <p>{{ run.game }} · {{ run.agent }} · {{ run.type }}. Missing observations remain gaps and occupancy remains separate from policy KL.</p>
+  </div>
+  <div class="hero-aside">evaluation status<strong><span class="status status-{{ status_class(run.evaluation_status) }}">{{ run.evaluation_status }}</span></strong></div>
+</section>
+
+<section class="metric-grid">
+  <article class="metric"><div class="metric-head">{{ icon('trophy') }} Benchmark score</div><strong class="metric-value mint">{{ fmt_pct(run.benchmark_score) }}</strong><span class="metric-foot">fixed evaluation pass / win rate</span></article>
+  <article class="metric"><div class="metric-head">{{ icon('spark') }} Gain over raw</div><strong class="metric-value{% if run.gain is not none and run.gain >= 0 %} mint{% elif run.gain is not none %} amber{% endif %}">{{ fmt_pct(run.gain) }}</strong><span class="metric-foot">evolved − raw</span></article>
+  <article class="metric"><div class="metric-head">{{ icon('budget') }} Learning acts</div><strong class="metric-value">{{ fmt_num(budget.get('learning_coding_agent_acts')) }}</strong><span class="metric-foot">primary efficiency budget</span></article>
+  <article class="metric"><div class="metric-head">{{ icon('database') }} Raw events</div><strong class="metric-value">{{ research.get('raw_event_count', 0) }}</strong><span class="metric-foot">retained first-hand records</span></article>
+</section>
+
+<script>window.AgentBenchRun={{ tojson(run_payload) }};</script>
+
+<section class="panel">
+  <div class="panel-header"><div><h2 class="panel-title">{{ icon('chart') }} Performance by budget axis</h2><p class="panel-subtitle">Raw, evolved, and gain are shown only where explicitly supported · no interpolation</p></div><div class="panel-meta">score/pass rate<br>gain = evo − raw</div></div>
+  {% if research.get('score_history') %}
+  <div class="control-row"><div class="control-group"><label class="control-label" for="runScoreAxis">Budget axis</label><select class="control" id="runScoreAxis"><option value="coding_agent_act">coding-agent act</option><option value="episode">rollout episode</option><option value="env_step">environment step</option><option value="token">token consumption</option><option value="time_s">wall time (s)</option></select></div></div>
+  <div class="chart-wrap"><canvas id="runScoreChart" aria-label="Run score by selected budget axis"></canvas></div>
+  <script>(function(){AgentBench.multiAxisScore({canvasId:'runScoreChart',selectId:'runScoreAxis',runs:[{label:AgentBenchRun.agent+' · '+AgentBenchRun.run_id,raw_score:AgentBenchRun.research.raw_score,points:AgentBenchRun.research.score_history}]})})();</script>
+  {% else %}<div class="chart-empty">{{ icon('alert', 'icon-lg') }}<div>No score history found.<br><span class="note">Summary-only score remains visible above.</span></div></div>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-header"><div><h2 class="panel-title">{{ icon('spark') }} Trajectory KL by episode</h2><p class="panel-subtitle">Primary information-change estimate · actual new-policy rollout occupancy</p></div><div class="panel-meta">nats / episode<br>incomplete = gap</div></div>
+  {% if research.get('ig_history') %}
+  <div class="chart-wrap short"><canvas id="runTrajectoryChart" aria-label="Trajectory KL by episode"></canvas></div>
+  <script>(function(){var points=AgentBenchRun.research.ig_history.map(function(p){return{x:p.episode,y:p.trajectory_kl_episode}});AgentBench.seriesChart({canvasId:'runTrajectoryChart',datasets:[{label:'trajectory KL',data:points,color:'#77d4b5'}],xTitle:'episode',yTitle:'nats / episode',options:{scales:{x:{grid:{color:'rgba(145,163,181,.12)'},ticks:{color:'#8b9aad'},title:{display:true,text:'episode',color:'#8b9aad'}},y:{grid:{color:'rgba(145,163,181,.12)'},ticks:{color:'#8b9aad'},beginAtZero:true,title:{display:true,text:'nats / episode',color:'#8b9aad'}}}}})})();</script>
+  <div class="table-scroll"><table class="data-table"><thead><tr><th>Episode</th><th>Trajectory KL<br><span class="text-quiet">nats / episode</span></th><th>Mean local KL<br><span class="text-quiet">nats / decision</span></th><th>Opponent</th><th>Player</th><th>Decisions</th><th>Status</th></tr></thead><tbody>{% for point in research.get('ig_history') %}<tr><td class="mono">{{ point.episode }}</td><td class="mono">{% if point.trajectory_kl_episode is none %}<span class="missing">missing</span>{% else %}{{ fmt_num(point.trajectory_kl_episode) }}{% endif %}</td><td class="mono">{{ fmt_num(point.mean_local_policy_kl) }}</td><td>{{ point.opponent_name or 'unknown' }}</td><td class="mono">{{ point.player_id if point.player_id is not none else 'unknown' }}</td><td class="mono">{{ point.get('decisions', [])|length }}</td><td><span class="status status-{{ status_class(point.status) }}">{{ point.status }}</span></td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<div class="chart-empty">{{ icon('database', 'icon-lg') }}<div>No trajectory policy evidence.</div></div>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-header"><div><h2 class="panel-title">{{ icon('spark') }} Decision policy KL</h2><p class="panel-subtitle">Filter explicit rollout provenance, then inspect aligned old/new action distributions.</p></div><div class="panel-meta">local policy KL<br>nats / decision</div></div>
+  {% if research.get('ig_history') %}
+  <div class="control-row">
+    <div class="control-group"><label class="control-label" for="episodeFilter">Episode</label><select class="control" id="episodeFilter"><option value="">all episodes</option>{% for value in filters.get('episodes', []) %}<option value="{{ value }}">{{ value }}</option>{% endfor %}</select></div>
+    <div class="control-group"><label class="control-label" for="opponentFilter">Opponent</label><select class="control" id="opponentFilter"><option value="">all opponents</option>{% for value in filters.get('opponents', []) %}<option value="{{ value }}">{{ value }}</option>{% endfor %}<option value="unknown">unknown</option></select></div>
+    <div class="control-group"><label class="control-label" for="playerFilter">Player side / ID</label><select class="control" id="playerFilter"><option value="">all players</option>{% for value in filters.get('players', []) %}<option value="{{ value }}">{{ value }}</option>{% endfor %}<option value="unknown">unknown</option></select></div>
+    <div class="control-group"><label class="control-label" for="statusFilter">Status</label><select class="control" id="statusFilter"><option value="">all statuses</option>{% for value in filters.get('statuses', []) %}<option value="{{ value }}">{{ value }}</option>{% endfor %}</select></div>
+    <div class="control-group"><label class="control-label" for="decisionSelect">Decision</label><select class="control" id="decisionSelect"></select></div>
+  </div>
+  <p class="note mono" id="episodeSummary">Select an episode.</p>
+  {% if ns.decisions %}
+  <div class="chart-stack">
+    <div><div class="chart-wrap short"><canvas id="decisionKLChart" aria-label="Local policy KL by decision"></canvas></div></div>
+    <div><div class="chart-wrap short"><canvas id="distributionChart" aria-label="Old and new policy action distributions"></canvas></div></div>
+  </div>
+  <div class="inspector-grid">
+    <div class="inspector-cell"><span class="inspector-label">Selected action</span><span class="inspector-value" id="selectedAction">—</span></div>
+    <div class="inspector-cell wide"><span class="inspector-label">Legal action support</span><span class="inspector-value" id="decisionSupport">—</span></div>
+    <div class="inspector-cell wide"><span class="inspector-label">Context / context reference</span><span class="inspector-value" id="decisionContext">—</span></div>
+    <div class="inspector-cell"><span class="inspector-label">Errors</span><span class="inspector-value" id="decisionErrors">—</span></div>
+  </div>
+  {% else %}<div class="chart-empty">{{ icon('database', 'icon-lg') }}<div>No decision-level policy evidence.<br><span class="note">Legacy trace-only episodes still contribute episode KL.</span></div></div>{% endif %}
+  <script>(function(){AgentBench.episodeExplorer({episodes:AgentBenchRun.research.ig_history,episodeFilterId:'episodeFilter',opponentFilterId:'opponentFilter',playerFilterId:'playerFilter',statusFilterId:'statusFilter',decisionSelectId:'decisionSelect',klCanvasId:'decisionKLChart',distributionCanvasId:'distributionChart',episodeSummaryId:'episodeSummary',selectedActionId:'selectedAction',supportId:'decisionSupport',contextId:'decisionContext',errorId:'decisionErrors'})})();</script>
+  {% else %}<div class="chart-empty">{{ icon('database', 'icon-lg') }}<div>No decision-level policy evidence.</div></div>{% endif %}
+</section>
+
+<section class="chart-stack">
+  <article class="panel">
+    <div class="panel-header"><div><h2 class="panel-title">{{ icon('chart') }} Occupancy shift</h2><p class="panel-subtitle">Auxiliary state-visitation evidence · never added to policy KL</p></div><div class="panel-meta">shift / episode</div></div>
+    {% if research.get('occupancy_history') %}<div class="chart-wrap short"><canvas id="occupancyChart" aria-label="Occupancy shift by episode"></canvas></div><script>(function(){var p=AgentBenchRun.research.occupancy_history;AgentBench.seriesChart({canvasId:'occupancyChart',datasets:[{label:'occupancy shift',data:p.map(function(x){return{x:x.episode,y:x.shift}}),color:'#86a9f5'}],xTitle:'episode',yTitle:'occupancy shift'})})();</script>{% else %}<div class="chart-empty">{{ icon('database', 'icon-lg') }}<div>No occupancy observations.</div></div>{% endif %}
+  </article>
+  <article class="panel">
+    <div class="panel-header"><div><h2 class="panel-title">{{ icon('budget') }} Learning-only budget</h2><p class="panel-subtitle">Primary efficiency denominator; total is auxiliary.</p></div></div>
+    <div class="budget-grid"><div class="budget-cell"><span class="budget-label">coding-agent acts</span><strong class="budget-value">{{ fmt_num(budget.get('learning_coding_agent_acts')) }}</strong></div><div class="budget-cell"><span class="budget-label">episodes</span><strong class="budget-value">{{ fmt_num(budget.get('learning_episodes')) }}</strong></div><div class="budget-cell"><span class="budget-label">environment steps</span><strong class="budget-value">{{ fmt_num(budget.get('learning_env_steps')) }}</strong></div><div class="budget-cell"><span class="budget-label">tokens</span><strong class="budget-value">{{ fmt_num(budget.get('learning_total_tokens')) }}</strong></div><div class="budget-cell"><span class="budget-label">time</span><strong class="budget-value">{{ fmt_num(budget.get('learning_time_s')) }}{% if budget.get('learning_time_s') is not none %}s{% endif %}</strong></div><div class="budget-cell"><span class="budget-label">total episodes (aux)</span><strong class="budget-value">{{ fmt_num(budget.get('total_episodes')) }}</strong></div></div>
+  </article>
+</section>
+
+<p class="section-label">Operational evidence</p>
+<section class="panel">
+  <div class="panel-header"><div><h2 class="panel-title">{{ icon('budget') }} Coding-agent usage</h2><p class="panel-subtitle">Provider-reported first-hand usage versus coding-agent act.</p></div><div class="panel-meta">tokens · tool calls · seconds</div></div>
+  {% if research.get('coding_agent_history') %}
+  <div class="chart-stack"><div><div class="chart-wrap short"><canvas id="usageTokenChart" aria-label="Tokens and tool calls by coding-agent act"></canvas></div></div><div><div class="chart-wrap short"><canvas id="usageTimeChart" aria-label="Elapsed time by coding-agent act"></canvas></div></div></div>
+  <script>(function(){var p=AgentBenchRun.research.coding_agent_history;function pts(key){return p.filter(function(x){return typeof x[key]==='number'}).map(function(x){return{x:x.coding_agent_act,y:x[key]}})}AgentBench.seriesChart({canvasId:'usageTokenChart',datasets:[{label:'prompt tokens',data:pts('prompt_tokens'),color:'#e6b86a'},{label:'completion tokens',data:pts('completion_tokens'),color:'#86a9f5'},{label:'total tokens',data:pts('total_tokens'),color:'#77d4b5'},{label:'tool calls',data:pts('tool_call_count'),color:'#e77b74',yAxisID:'tools'}],xTitle:'coding-agent act',yTitle:'tokens',options:{scales:{x:{grid:{color:'rgba(145,163,181,.12)'},ticks:{color:'#8b9aad'},title:{display:true,text:'coding-agent act',color:'#8b9aad'}},y:{grid:{color:'rgba(145,163,181,.12)'},ticks:{color:'#8b9aad'},beginAtZero:true,title:{display:true,text:'tokens',color:'#8b9aad'}},tools:{position:'right',grid:{drawOnChartArea:false},ticks:{color:'#8b9aad'},beginAtZero:true,title:{display:true,text:'tool calls',color:'#8b9aad'}}}}});AgentBench.seriesChart({canvasId:'usageTimeChart',datasets:[{label:'elapsed time',data:pts('elapsed_time_s'),color:'#84c8d8'}],xTitle:'coding-agent act',yTitle:'seconds'})})();</script>
+  {% else %}<div class="chart-empty">{{ icon('database', 'icon-lg') }}<div>No coding-agent usage events.</div></div>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-header"><div><h2 class="panel-title">{{ icon('chart') }} Runtime resources</h2><p class="panel-subtitle">CPU, memory, and optional GPU samples versus reported or derived wall time.</p></div><div class="panel-meta">% · MB / wall time</div></div>
+  {% if research.get('resource_history') %}
+  <div class="chart-stack"><div><div class="chart-wrap short"><canvas id="resourceUtilChart" aria-label="CPU and GPU utilization over wall time"></canvas></div></div><div><div class="chart-wrap short"><canvas id="resourceMemoryChart" aria-label="Memory use over wall time"></canvas></div></div></div>
+  <script>(function(){var p=AgentBenchRun.research.resource_history;function pts(key){return p.filter(function(x){return typeof x.time_s==='number'&&typeof x[key]==='number'}).map(function(x){return{x:x.time_s,y:x[key]}})}AgentBench.seriesChart({canvasId:'resourceUtilChart',datasets:[{label:'CPU',data:pts('cpu_percent'),color:'#77d4b5'},{label:'GPU',data:pts('gpu_util'),color:'#86a9f5'}],xTitle:'wall time (s)',yTitle:'utilization (%)'});AgentBench.seriesChart({canvasId:'resourceMemoryChart',datasets:[{label:'RSS',data:pts('rss_mb'),color:'#e6b86a'},{label:'VMS',data:pts('vms_mb'),color:'#84c8d8'},{label:'GPU memory',data:pts('gpu_mem_mb'),color:'#d995c7'}],xTitle:'wall time (s)',yTitle:'memory (MB)'})})();</script>
+  {% else %}<div class="chart-empty">{{ icon('database', 'icon-lg') }}<div>No runtime resource samples.</div></div>{% endif %}
+</section>
+
+{% if research.get('benchmark_results') %}<section class="panel"><div class="panel-header"><div><h2 class="panel-title">{{ icon('trophy') }} Benchmark case evidence</h2><p class="panel-subtitle">Aggregate score never replaces first-hand case outcomes.</p></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Case</th><th>Outcome</th><th>Valid</th><th>Error</th></tr></thead><tbody>{% for result in research.get('benchmark_results') %}<tr><td class="mono">{{ result.get('case_id') }}</td><td>{{ result.get('outcome') }}</td><td>{{ result.get('valid') }}</td><td>{{ result.get('error') or '—' }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+
+<section class="grid-2">
+  <article class="panel"><div class="panel-header"><div><h2 class="panel-title">{{ icon('database') }} Evidence counts</h2></div></div><div class="budget-grid"><div class="budget-cell"><span class="budget-label">score points</span><strong class="budget-value">{{ research.get('score_history', [])|length }}</strong></div><div class="budget-cell"><span class="budget-label">trajectory episodes</span><strong class="budget-value">{{ research.get('ig_history', [])|length }}</strong></div><div class="budget-cell"><span class="budget-label">decision records</span><strong class="budget-value">{{ ns.decisions }}</strong></div><div class="budget-cell"><span class="budget-label">occupancy samples</span><strong class="budget-value">{{ research.get('occupancy_history', [])|length }}</strong></div><div class="budget-cell"><span class="budget-label">coding-agent acts</span><strong class="budget-value">{{ research.get('coding_agent_history', [])|length }}</strong></div><div class="budget-cell"><span class="budget-label">resource samples</span><strong class="budget-value">{{ research.get('resource_history', [])|length }}</strong></div></div></article>
+  <article class="panel"><div class="panel-header"><div><h2 class="panel-title">{{ icon('alert') }} Quality diagnostics</h2></div></div>{% set quality=research.get('quality', {}) %}<div class="budget-grid"><div class="budget-cell"><span class="budget-label">malformed lines</span><strong class="budget-value{% if quality.get('malformed_lines') %} amber{% endif %}">{{ quality.get('malformed_lines', 0) }}</strong></div><div class="budget-cell"><span class="budget-label">invalid events</span><strong class="budget-value{% if quality.get('invalid_events') %} amber{% endif %}">{{ quality.get('invalid_events', 0) }}</strong></div><div class="budget-cell"><span class="budget-label">unknown event types</span><strong class="budget-value{% if quality.get('unknown_event_types') %} amber{% endif %}">{{ quality.get('unknown_event_types', 0) }}</strong></div><div class="budget-cell"><span class="budget-label">duplicate IDs</span><strong class="budget-value{% if quality.get('duplicate_event_ids') %} amber{% endif %}">{{ quality.get('duplicate_event_ids', 0) }}</strong></div></div></article>
+</section>
+{% endblock %}

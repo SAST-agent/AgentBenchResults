@@ -9,7 +9,7 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from aggregate import find_runs  # noqa: E402
-from report_builder import build_site, load_run  # noqa: E402
+from report_builder import build_site, derive_research, load_run  # noqa: E402
 
 
 class ResearchDashboardTests(unittest.TestCase):
@@ -92,39 +92,33 @@ benchmark_score = 0.75
             }
             run = load_run(root, entry)
 
-            self.assertEqual(run.research["score_history"], [
-                {"x": 1, "score": 0.5, "act_id": "a1"},
-                {"x": 2, "score": 0.75, "act_id": "a2"},
-            ])
-            self.assertEqual(run.research["ig_history"], [
-                {
-                    "episode": 1,
-                    "trajectory_kl_episode": 0.4,
-                    "mean_local_policy_kl": 0.2,
-                    "ig": 0.4,
-                    "decision_steps": 2,
-                    "status": "complete",
-                    "estimand": "legacy_unspecified",
-                },
-                {
-                    "episode": 2,
-                    "trajectory_kl_episode": None,
-                    "mean_local_policy_kl": None,
-                    "ig": None,
-                    "decision_steps": 2,
-                    "status": "incomplete",
-                    "estimand": "legacy_unspecified",
-                },
-                {
-                    "episode": 3,
-                    "trajectory_kl_episode": 0.75,
-                    "mean_local_policy_kl": 0.375,
-                    "ig": 0.75,
-                    "decision_steps": 2,
-                    "status": "complete",
-                    "estimand": "legacy_unspecified",
-                },
-            ])
+            self.assertEqual(
+                [
+                    (point["x"], point["score"], point["act_id"])
+                    for point in run.research["score_history"]
+                ],
+                [(1, 0.5, "a1"), (2, 0.75, "a2")],
+            )
+            self.assertEqual(
+                [
+                    (
+                        point["episode"],
+                        point["trajectory_kl_episode"],
+                        point["mean_local_policy_kl"],
+                        point["status"],
+                    )
+                    for point in run.research["ig_history"]
+                ],
+                [
+                    (1, 0.4, 0.2, "complete"),
+                    (2, None, None, "incomplete"),
+                    (3, 0.75, 0.375, "complete"),
+                ],
+            )
+            self.assertTrue(all(
+                point["estimand"] == "legacy_unspecified"
+                for point in run.research["ig_history"]
+            ))
             self.assertAlmostEqual(run.research["auc_coding_agent_act"], 0.625)
             self.assertEqual(run.research["budget"]["learning_episodes"], 8)
 
@@ -219,9 +213,11 @@ benchmark_score = 0.75
                 "type": "eval", "path": "runs/arena/rl-v3/run-3", "summary": {},
             })
 
-            self.assertEqual(run.research["score_history"], [
-                {"x": 1, "score": None, "act_id": "a1"},
-            ])
+            point = run.research["score_history"][0]
+            self.assertEqual(point["x"], 1)
+            self.assertEqual(point["act_id"], "a1")
+            self.assertIsNone(point["score"])
+            self.assertEqual(point["status"], "incomplete")
 
     def test_report_keeps_per_case_results_and_separate_occupancy_shift(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -400,6 +396,264 @@ benchmark_score = 0.75
             [0.4] + [None] * 9 + [0.4, None, None, None],
         )
         self.assertGreaterEqual(html.count("missing"), 12)
+
+    def test_score_history_preserves_all_explicit_axes_and_score_components(self):
+        research = derive_research({}, {}, [
+            {
+                "event_type": "coding_agent_act",
+                "act_id": "a1",
+            },
+            {
+                "event_type": "act_evaluation",
+                "act_id": "a1",
+                "coding_agent_act": 1,
+                "episode": 3,
+                "env_step": 12,
+                "token": 400,
+                "time_s": 8.5,
+                "raw_score": 0.25,
+                "evo_score": 0.5,
+                "evaluation_status": "complete",
+            },
+            {
+                "event_type": "act_evaluation",
+                "act_id": "a2",
+                "coding_agent_act": 2,
+                "score": 0.75,
+            },
+        ])
+
+        first, second = research["score_history"]
+        self.assertEqual(first["coding_agent_act"], 1)
+        self.assertEqual(first["episode"], 3)
+        self.assertEqual(first["env_step"], 12)
+        self.assertEqual(first["token"], 400)
+        self.assertEqual(first["time_s"], 8.5)
+        self.assertEqual(first["raw"], 0.25)
+        self.assertEqual(first["evo"], 0.5)
+        self.assertEqual(first["gain"], 0.25)
+        self.assertEqual(first["score"], 0.5)
+        self.assertIsNone(second["episode"])
+        self.assertIsNone(second["raw"])
+        self.assertIsNone(second["gain"])
+
+    def test_usage_and_resource_history_preserve_only_reported_finite_fields(self):
+        research = derive_research({}, {}, [
+            {
+                "event_type": "coding_agent_act",
+                "act_id": "a1",
+                "provider": "codex",
+                "status": "complete",
+                "version_before": "v0",
+                "version_after": "v1",
+                "tool_call_count": 4,
+                "prompt_tokens": 100,
+                "completion_tokens": 25,
+                "total_tokens": 125,
+                "elapsed_time_s": 3.5,
+            },
+            {
+                "event_type": "resource",
+                "time_s": 1.0,
+                "cpu_percent": 30.0,
+                "rss_mb": 256.0,
+            },
+            {
+                "event_type": "resource",
+                "time_s": 2.0,
+                "cpu_pct": 35.0,
+                "rss_mb": 260.0,
+                "gpu_util": 40.0,
+                "gpu_mem_mb": 512.0,
+            },
+            {
+                "event_type": "resource",
+                "time_s": 3.0,
+                "cpu_percent": float("inf"),
+                "rss_mb": -1,
+            },
+        ])
+
+        usage = research["coding_agent_history"][0]
+        self.assertEqual(usage["coding_agent_act"], 1)
+        self.assertEqual(usage["total_tokens"], 125)
+        self.assertEqual(usage["tool_call_count"], 4)
+        self.assertEqual(research["resource_history"][0]["cpu_percent"], 30.0)
+        self.assertEqual(research["resource_history"][1]["cpu_percent"], 35.0)
+        self.assertIsNone(research["resource_history"][0]["gpu_util"])
+        self.assertIsNone(research["resource_history"][2]["cpu_percent"])
+        self.assertIsNone(research["resource_history"][2]["rss_mb"])
+
+    def test_rich_policy_kl_preserves_aligned_decisions_and_filter_dimensions(self):
+        research = derive_research({}, {}, [{
+            "event_type": "policy_kl_trace",
+            "episode": 7,
+            "opponent_name": "level-3",
+            "seed": 19,
+            "player_id": "blue",
+            "measurement_status": "complete",
+            "decision_steps": 2,
+            "trace": [0.1, 0.2],
+            "decisions": [
+                {
+                    "local_policy_kl": 0.1,
+                    "selected_action_id": "hold",
+                    "legal_action_ids": ["hold", "push"],
+                    "old_probabilities": [0.8, 0.2],
+                    "new_probabilities": [0.6, 0.4],
+                    "context": {"turn": 4},
+                },
+                {
+                    "local_policy_kl": 0.2,
+                    "selected_action_id": "push",
+                    "legal_action_ids": ["hold", "push"],
+                    "old_probabilities": [0.7, 0.3],
+                    "new_probabilities": [0.3, 0.7],
+                },
+            ],
+        }])
+
+        episode = research["ig_history"][0]
+        self.assertEqual(episode["opponent_name"], "level-3")
+        self.assertEqual(episode["seed"], 19)
+        self.assertEqual(episode["player_id"], "blue")
+        self.assertEqual(episode["decisions"][1]["decision_index"], 2)
+        self.assertEqual(
+            episode["decisions"][0]["new_probabilities"],
+            [0.6, 0.4],
+        )
+        self.assertEqual(research["ig_filters"]["episodes"], [7])
+        self.assertEqual(research["ig_filters"]["opponents"], ["level-3"])
+        self.assertEqual(research["ig_filters"]["players"], ["blue"])
+        self.assertEqual(research["ig_filters"]["statuses"], ["complete"])
+
+    def test_build_generates_exact_run_detail_with_all_research_chart_contracts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_data(root)
+            run_dir = root / "runs" / "arena" / "rl-v1" / "run-1"
+            with (run_dir / "events.jsonl").open("a") as stream:
+                for event in [
+                    {
+                        "event_type": "coding_agent_act",
+                        "act_id": "a3",
+                        "provider": "codex",
+                        "tool_call_count": 2,
+                        "total_tokens": 180,
+                        "elapsed_time_s": 2.5,
+                    },
+                    {
+                        "event_type": "act_evaluation",
+                        "act_id": "a3",
+                        "coding_agent_act": 3,
+                        "episode": 9,
+                        "env_step": 90,
+                        "token": 1800,
+                        "time_s": 40,
+                        "raw_score": 0.5,
+                        "evo_score": 0.8,
+                    },
+                    {
+                        "event_type": "policy_kl_trace",
+                        "episode": 4,
+                        "opponent_name": "level-2",
+                        "player_id": "red",
+                        "measurement_status": "complete",
+                        "decision_steps": 1,
+                        "trace": [0.15],
+                        "decisions": [{
+                            "local_policy_kl": 0.15,
+                            "selected_action_id": "push",
+                            "legal_action_ids": ["hold", "push"],
+                            "old_probabilities": [0.7, 0.3],
+                            "new_probabilities": [0.4, 0.6],
+                        }],
+                    },
+                    {
+                        "event_type": "occupancy",
+                        "episode": 4,
+                        "occupancy_shift": 0.2,
+                    },
+                    {
+                        "event_type": "resource",
+                        "time_s": 2.0,
+                        "cpu_percent": 35,
+                        "rss_mb": 260,
+                        "gpu_util": 40,
+                    },
+                ]:
+                    stream.write(json.dumps(event) + "\n")
+
+            output = root / "site"
+            build_site(root, output)
+
+            run_page = (
+                output / "arena" / "rl-v1" / "runs" / "run-1" / "index.html"
+            )
+            self.assertTrue(run_page.exists())
+            html = run_page.read_text()
+            charts = (output / "assets" / "charts.js").read_text()
+            self.assertIn("Run run-1", html)
+            self.assertIn("Performance by budget axis", html)
+            self.assertIn("Trajectory KL by episode", html)
+            self.assertIn("Decision policy KL", html)
+            self.assertIn("Occupancy shift", html)
+            self.assertIn("Coding-agent usage", html)
+            self.assertIn("Runtime resources", html)
+            for axis in (
+                "coding_agent_act", "episode", "env_step", "token", "time_s"
+            ):
+                self.assertIn(f'value="{axis}"', html)
+            for control in (
+                "episodeFilter", "opponentFilter", "playerFilter", "statusFilter"
+            ):
+                self.assertIn(f'id="{control}"', html)
+            self.assertIn("multiAxisScore", charts)
+            self.assertIn("episodeExplorer", charts)
+            self.assertIn("distributionChart", charts)
+            self.assertIn("spanGaps:false", charts)
+            self.assertIn(
+                "arena/rl-v1/runs/run-1/index.html",
+                (output / "index.html").read_text(),
+            )
+            payload = json.loads((output / "data.json").read_text())
+            research = payload["runs"][0]["research"]
+            self.assertEqual(research["coding_agent_history"][2]["total_tokens"], 180)
+            self.assertEqual(research["resource_history"][0]["gpu_util"], 40)
+            self.assertNotIn("NaN", html)
+            self.assertNotIn("Infinity", html)
+
+    def test_legacy_summary_only_run_renders_explicit_research_empty_states(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "runs" / "arena" / "legacy" / "summary-only"
+            run_dir.mkdir(parents=True)
+            (run_dir / "summary.json").write_text(json.dumps({
+                "run_id": "summary-only",
+                "game": "arena",
+                "agent": "legacy",
+                "benchmark_score": 0.5,
+                "evaluation_status": "complete",
+            }))
+            output = root / "site"
+
+            build_site(root, output)
+
+            run_page = (
+                output
+                / "arena"
+                / "legacy"
+                / "runs"
+                / "summary-only"
+                / "index.html"
+            )
+            self.assertTrue(run_page.exists())
+            html = run_page.read_text()
+            self.assertIn("50.0%", html)
+            self.assertIn("No decision-level policy evidence", html)
+            self.assertIn("No coding-agent usage events", html)
+            self.assertIn("No runtime resource samples", html)
+            self.assertIn("No occupancy observations", html)
 
 
 if __name__ == "__main__":

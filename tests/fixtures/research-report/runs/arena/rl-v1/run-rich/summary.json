@@ -1,0 +1,43 @@
+{
+  "run_id": "run-rich",
+  "game": "arena",
+  "agent": "rl-v1",
+  "run_type": "rl",
+  "created": "2026-07-25T08:00:00+00:00",
+  "git_commit": "0123456789abcdef",
+  "benchmark_score": 0.8,
+  "raw_score": 0.4,
+  "evo_score": 0.8,
+  "gain": 0.4,
+  "evaluation_status": "complete",
+  "budget": {
+    "learning_episodes": 12,
+    "learning_env_steps": 180,
+    "learning_coding_agent_acts": 3,
+    "learning_prompt_tokens": 1800,
+    "learning_completion_tokens": 600,
+    "learning_total_tokens": 2400,
+    "learning_time_s": 45.0,
+    "total_episodes": 18
+  },
+  "benchmark_results": [
+    {
+      "case_id": "level-1",
+      "outcome": "win",
+      "valid": true,
+      "error": null
+    },
+    {
+      "case_id": "level-2",
+      "outcome": "win",
+      "valid": true,
+      "error": null
+    },
+    {
+      "case_id": "level-3",
+      "outcome": "loss",
+      "valid": true,
+      "error": null
+    }
+  ]
+}

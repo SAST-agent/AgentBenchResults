@@ -1,0 +1,15 @@
+[[runs]]
+run_id = "run-rich"
+game = "arena"
+agent = "rl-v1"
+type = "rl"
+path = "runs/arena/rl-v1/run-rich"
+created = "2026-07-25T08:00:00+00:00"
+git_commit = "0123456789abcdef"
+
+[runs.summary]
+benchmark_score = 0.8
+raw_score = 0.4
+evo_score = 0.8
+gain = 0.4
+evaluation_status = "complete"
