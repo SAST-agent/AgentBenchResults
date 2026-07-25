@@ -282,6 +282,87 @@ benchmark_score = 0.75
             self.assertEqual(run.research["auc"]["auc_token"], 10.0)
             self.assertEqual(run.research["auc"]["auc_time_s"], 1.0)
 
+    def test_invalid_rich_policy_kl_events_remain_explicit_chart_gaps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "runs" / "arena" / "rl" / "run-kl"
+            run_dir.mkdir(parents=True)
+            (run_dir / "summary.json").write_text(json.dumps({
+                "run_id": "run-kl",
+                "game": "arena",
+                "agent": "rl",
+                "benchmark_score": 0.5,
+            }))
+            events = [
+                {"event_type": "policy_kl_trace", "episode": 1,
+                 "trace": [0.1, 0.3]},
+                {"event_type": "policy_kl_trace", "episode": 2,
+                 "trace": ["0.1", 0.3]},
+                {"event_type": "policy_kl_trace", "episode": 3,
+                 "trace": [True, 0.3]},
+                {"event_type": "policy_kl_trace", "episode": 4,
+                 "measurement_status": "complete", "trace": [0.1, 0.3],
+                 "decision_steps": 2, "decisions": "bad"},
+                {"event_type": "policy_kl_trace", "episode": 5,
+                 "measurement_status": "complete", "trace": [0.1, 0.3],
+                 "decision_steps": 2, "decisions": None},
+                {"event_type": "policy_kl_trace", "episode": 6,
+                 "trace": [0.1, 0.3], "decision_steps": 2,
+                 "decisions": [
+                     {"local_policy_kl": 0.1},
+                     {"local_policy_kl": 0.3},
+                 ]},
+                {"event_type": "policy_kl_trace", "episode": 7,
+                 "measurement_status": "complete", "trace": [0.1, 0.3],
+                 "decision_steps": 3},
+                {"event_type": "policy_kl_trace", "episode": 8,
+                 "measurement_status": "complete", "trace": [0.1, 0.3],
+                 "decision_steps": 2,
+                 "decisions": [{"local_policy_kl": 0.1}]},
+                {"event_type": "policy_kl_trace", "episode": 9,
+                 "measurement_status": "complete", "trace": [0.1, 0.3],
+                 "decision_steps": 2,
+                 "decisions": [
+                     {"local_policy_kl": 0.1},
+                     {"local_policy_kl": 0.2},
+                 ]},
+                {"event_type": "policy_kl_trace", "episode": 10,
+                 "measurement_status": "quarantined", "trace": [0.1, 0.3],
+                 "decision_steps": 2,
+                 "decisions": [
+                     {"local_policy_kl": 0.1},
+                     {"local_policy_kl": 0.3},
+                 ]},
+            ]
+            (run_dir / "events.jsonl").write_text(
+                "\n".join(json.dumps(event) for event in events) + "\n"
+            )
+            entry = {
+                "run_id": "run-kl", "game": "arena", "agent": "rl",
+                "type": "eval", "path": "runs/arena/rl/run-kl", "summary": {},
+            }
+            run = load_run(root, entry)
+            output = root / "site"
+            build_site(root, output)
+            payload = json.loads((output / "data.json").read_text())
+            html = (output / "index.html").read_text()
+
+        self.assertAlmostEqual(
+            run.research["ig_history"][0]["trajectory_kl_episode"],
+            0.4,
+        )
+        self.assertEqual(run.research["ig_history"][0]["status"], "complete")
+        for point in run.research["ig_history"][1:]:
+            with self.subTest(episode=point["episode"]):
+                self.assertIsNone(point["trajectory_kl_episode"])
+                self.assertIsNone(point["mean_local_policy_kl"])
+                self.assertNotEqual(point["status"], "complete")
+        self.assertEqual(
+            [point["y"] for point in payload["dashboard"]["ig_series"][0]["data"]],
+            [0.4] + [None] * 9,
+        )
+        self.assertGreaterEqual(html.count("missing"), 9)
+
 
 if __name__ == "__main__":
     unittest.main()
