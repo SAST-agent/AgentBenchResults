@@ -104,6 +104,7 @@ benchmark_score = 0.75
                     "ig": 0.4,
                     "decision_steps": 2,
                     "status": "complete",
+                    "estimand": "legacy_unspecified",
                 },
                 {
                     "episode": 2,
@@ -112,6 +113,7 @@ benchmark_score = 0.75
                     "ig": None,
                     "decision_steps": 2,
                     "status": "incomplete",
+                    "estimand": "legacy_unspecified",
                 },
                 {
                     "episode": 3,
@@ -120,6 +122,7 @@ benchmark_score = 0.75
                     "ig": 0.75,
                     "decision_steps": 2,
                     "status": "complete",
+                    "estimand": "legacy_unspecified",
                 },
             ])
             self.assertAlmostEqual(run.research["auc_coding_agent_act"], 0.625)
@@ -141,6 +144,7 @@ benchmark_score = 0.75
             self.assertIn("Mean local policy KL", html)
             self.assertIn("nats / episode", html)
             self.assertIn("nats / decision", html)
+            self.assertIn("legacy_unspecified", html)
             self.assertIn("missing", html)
             self.assertIn("AUC / act", html)
             self.assertNotIn("&#34;", html)
@@ -336,6 +340,7 @@ benchmark_score = 0.75
                 {"event_type": "policy_kl_trace", "episode": 11,
                  "measurement_status": "complete", "trace": [0.1, 0.3],
                  "decision_steps": 2,
+                 "estimand": "epsilon_regularized_local_kl_sum_under_new_policy_occupancy",
                  "decisions": [
                      {"local_policy_kl": 0.1},
                      {"local_policy_kl": 0.3},
@@ -348,6 +353,8 @@ benchmark_score = 0.75
                  ]},
                 {"event_type": "policy_kl_trace", "episode": 13,
                  "trace": [1e308, 1e308]},
+                {"event_type": "policy_kl_trace", "episode": 14,
+                 "trace": [10 ** 3999]},
             ]
             (run_dir / "events.jsonl").write_text(
                 "\n".join(json.dumps(event) for event in events) + "\n"
@@ -382,9 +389,9 @@ benchmark_score = 0.75
         self.assertEqual(run.research["ig_history"][10]["status"], "complete")
         self.assertEqual(
             [point["y"] for point in payload["dashboard"]["ig_series"][0]["data"]],
-            [0.4] + [None] * 9 + [0.4, None, None],
+            [0.4] + [None] * 9 + [0.4, None, None, None],
         )
-        self.assertGreaterEqual(html.count("missing"), 11)
+        self.assertGreaterEqual(html.count("missing"), 12)
 
 
 if __name__ == "__main__":
