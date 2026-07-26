@@ -1,0 +1,69 @@
+{
+  "run_id": "20260726_1800_5f046db1",
+  "game": "25_lostspace",
+  "agent": "cand-v4",
+  "run_type": "eval",
+  "created": "2026-07-26T18:00:42Z",
+  "git_commit": "2dc1e17",
+  "started_at": 1785088842.1547368,
+  "finished_at": 1785088855.494136,
+  "wall_hours": 0.0,
+  "total_episodes": 1,
+  "total_steps": 1346,
+  "total_reward": 1.0,
+  "win_rate": 1.0,
+  "best_elo": null,
+  "final_elo": null,
+  "elo_history": [],
+  "h2h": {
+    "cand-v4": {
+      "rank6_leehow": 1.0
+    }
+  },
+  "resource_summary": {},
+  "config": {
+    "pairs": 1,
+    "seats": "0",
+    "timeout": 20.0,
+    "opponents": "rank6_leehow"
+  },
+  "lostspace": {
+    "aggregate": {
+      "wins": 1,
+      "losses": 0,
+      "errors": 0,
+      "valid_games": 1,
+      "attempted_games": 1,
+      "win_rate": 1.0,
+      "avg_rank": 1.0,
+      "avg_score": 4.0,
+      "avg_turns": 1346.0
+    },
+    "by_opponent": {
+      "rank6_leehow": {
+        "wins": 1,
+        "losses": 0,
+        "errors": 0,
+        "valid_games": 1,
+        "attempted_games": 1,
+        "win_rate": 1.0,
+        "avg_rank": 1.0,
+        "avg_score": 4.0,
+        "avg_turns": 1346.0
+      }
+    },
+    "by_seat": {
+      "0": {
+        "wins": 1,
+        "losses": 0,
+        "errors": 0,
+        "valid_games": 1,
+        "attempted_games": 1,
+        "win_rate": 1.0,
+        "avg_rank": 1.0,
+        "avg_score": 4.0,
+        "avg_turns": 1346.0
+      }
+    }
+  }
+}

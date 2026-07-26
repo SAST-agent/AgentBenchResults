@@ -1,0 +1,17 @@
+[run]
+run_id = "20260726_1759_9b8ef09a"
+game = "25_lostspace"
+agent = "cand-v4"
+type = "eval"
+created = "2026-07-26T17:59:57Z"
+git_commit = "2dc1e17"
+started_at = 1785088797.5402834
+finished_at = 1785088812.5154257
+total_steps = 1346
+total_episodes = 1
+
+[config]
+pairs = 1
+seats = "0"
+timeout = 20.0
+opponents = "rank6_leehow"

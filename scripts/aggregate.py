@@ -53,7 +53,7 @@ def find_runs(data_dir: Path) -> list[dict]:
                     "game": game_dir.name,
                     "agent": agent_dir.name,
                     "type": s.get("run_type") or _get_meta_field(raw, "type", "eval"),
-                    "path": str(run_dir.relative_to(data_dir)),
+                    "path": run_dir.relative_to(data_dir).as_posix(),
                     "created": s.get("created") or _get_meta_field(raw, "created", ""),
                     "git_commit": s.get("git_commit") or _get_meta_field(raw, "git_commit", ""),
                     "summary": {
