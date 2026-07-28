@@ -14,6 +14,38 @@
 {% set lt=agent_runs|sort(attribute='created',reverse=True)|first %}{% if lt and lt.elo_history %}
 <div class="card"><div class="card-header"><h2>Latest Run Elo Curve</h2><span class="text-sm text-dim">{{ lt.run_id[:16] }}&hellip;</span></div><div class="chart-wrap"><canvas id="latestElo"></canvas></div></div>
 <script>(function(){var h={{ tojson(lt.elo_history) }};var xs=h.map(function(p){return String(p.step||p.x||0)});var ys=h.map(function(p){return p.elo||p.y||0});AgentBench.lineChart('latestElo',xs,[{label:'{{ agent }}',data:ys}])})();</script>{% endif %}
+{% if lt %}{% set research=lt.research %}
+<div class="card"><div class="card-header"><h2>Research evaluation</h2><span class="badge">{{ research.evaluation_status }}</span></div>
+<div class="stat-strip">
+<div class="stat"><div class="stat-value">{{ fmt_num(research.benchmark_score,3) }}</div><div class="stat-label">Benchmark score</div></div>
+<div class="stat"><div class="stat-value">{{ fmt_num(research.raw_score,3) }}</div><div class="stat-label">Raw score</div></div>
+<div class="stat"><div class="stat-value">{{ fmt_num(research.evo_score,3) }}</div><div class="stat-label">Evolved score</div></div>
+<div class="stat"><div class="stat-value">{{ fmt_num(research.gain,3) }}</div><div class="stat-label">Gain</div></div>
+{% if game.name == '24_miracle' %}
+<div class="stat"><div class="stat-value">{{ research.protocol_version or '-' }}</div><div class="stat-label">Protocol version</div></div>
+<div class="stat"><div class="stat-value">{{ research.benchmark_version or '-' }}</div><div class="stat-label">Benchmark version</div></div>
+<div class="stat"><div class="stat-value data">{{ research.research_manifest_sha256 or '-' }}</div><div class="stat-label">Manifest SHA-256</div></div>
+<div class="stat"><div class="stat-value">{{ 'verified-ready' if research.authoritative_ready is sameas true else 'blocked' }}</div><div class="stat-label">Authoritative readiness</div></div>
+<div class="stat"><div class="stat-value">{{ research.randomness_status or 'blocked' }}</div><div class="stat-label">Randomness evidence</div></div>
+<div class="stat"><div class="stat-value">{{ research.manifest_approval_status or 'missing' }}</div><div class="stat-label">Manifest approval</div></div>
+<div class="stat"><div class="stat-value">{{ research.manifest_status or 'missing' }}</div><div class="stat-label">Manifest status</div></div>
+{% else %}
+<div class="stat"><div class="stat-value">{{ research.benchmark_version or '-' }}</div><div class="stat-label">Benchmark version</div></div>
+{% endif %}
+</div></div>
+{% if research.kl_history %}
+<div class="card"><div class="card-header"><h2>Trajectory KL</h2><span class="text-sm text-dim">nats / episode · incomplete measurements remain gaps</span></div><div class="chart-wrap"><canvas id="trajectoryKL"></canvas></div>
+<div style="overflow-x:auto"><table><thead><tr><th>Episode</th><th>Trajectory KL</th><th>Mean local KL</th><th>Decisions</th><th>Epsilon</th><th>Status</th></tr></thead><tbody>
+{% for point in research.kl_history %}<tr><td>{{ point.episode }}</td><td>{{ fmt_num(point.trajectory_kl_episode,4) }}</td><td>{{ fmt_num(point.mean_local_policy_kl,4) }}</td><td>{{ point.decision_steps }}</td><td>{{ point.epsilon if point.epsilon is not none else '-' }}</td><td>{{ point.status }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+<script>(function(){var h={{ tojson(research.kl_history) }};AgentBench.lineChart('trajectoryKL',h.map(function(p){return String(p.episode)}),[{label:'Trajectory KL',data:h.map(function(p){return p.trajectory_kl_episode}),spanGaps:false}])})();</script>
+{% endif %}
+{% if research.budget %}<div class="card"><div class="card-header"><h2>Budget ledger</h2></div><div style="overflow-x:auto"><table><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody>{% for key,value in research.budget.items()|sort %}<tr><td class="data">{{ key }}</td><td>{{ value if value is not none else 'unknown' }}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+{% if research.auc %}<div class="card"><div class="card-header"><h2>Budget AUC</h2></div><div style="overflow-x:auto"><table><thead><tr><th>Axis</th><th>AUC</th></tr></thead><tbody>{% for key,value in research.auc.items()|sort %}<tr><td class="data">{{ key }}</td><td>{{ fmt_num(value,4) }}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+{% if research.population %}<div class="card"><div class="card-header"><h2>Population split</h2></div><div style="overflow-x:auto"><table><thead><tr><th>Role</th><th>Opponents</th></tr></thead><tbody>{% for role,opponents in research.population.items()|sort %}<tr><td>{{ role }}</td><td class="data">{{ opponents|join(', ') }}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+{% if research.case_coverage %}<div class="card"><div class="card-header"><h2>Frozen case coverage</h2><span class="text-sm text-dim">72 required</span></div><div class="stat-strip"><div class="stat"><div class="stat-value">{{ research.case_coverage.complete }}</div><div class="stat-label">Complete</div></div><div class="stat"><div class="stat-value">{{ research.case_coverage.failed }}</div><div class="stat-label">Failed</div></div><div class="stat"><div class="stat-value">{{ research.case_coverage.incomplete }}</div><div class="stat-label">Incomplete</div></div><div class="stat"><div class="stat-value">{{ research.case_coverage.total }}/72</div><div class="stat-label">Coverage</div></div></div></div>{% endif %}
+{% if research.benchmark_results %}<div class="card"><div class="card-header"><h2>{% if game.name == '24_miracle' %}Frozen benchmark cases{% else %}Benchmark cases{% endif %}</h2><span class="text-sm text-dim">{{ research.benchmark_results|length }} records</span></div><div style="overflow-x:auto"><table><thead><tr><th>Case</th><th>Result</th><th>Status</th></tr></thead><tbody>{% for result in research.benchmark_results %}<tr><td class="data">{{ result.case_id or '-' }}</td><td>{{ result.result or result.outcome or '-' }}</td><td>{{ result.status or result.evaluation_status or '-' }}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+{% endif %}
 <div class="card"><div class="card-header"><h2>All Runs</h2></div>
 {% if agent_runs %}<div style="overflow-x:auto"><table><thead><tr><th>Run ID</th><th>Type</th><th>Best Elo</th><th>Win Rate</th><th>Steps</th><th>Hours</th><th>Created</th><th>Commit</th></tr></thead><tbody>
 {% for r in agent_runs|sort(attribute='created',reverse=True) %}<tr><td class="data text-dim">{{ r.run_id[:16] }}&hellip;</td><td><span class="badge badge-{{ r.type }}">{{ r.type }}</span></td><td class="data" style="color:{{ elo_color(r.best_elo) }}">{{ fmt_num(r.best_elo) }}</td><td class="data">{{ (r.win_rate*100)|round(1) if r.win_rate is not none else '-' }}{% if r.win_rate is not none %}%{% endif %}</td><td class="text-dim">{{ r.total_steps if r.total_steps else '-' }}</td><td class="text-dim">{{ fmt_num(r.wall_hours) if r.wall_hours else '-' }}</td><td class="text-dim text-sm">{{ r.created[:16]|replace('T',' ') if r.created else '-' }}</td><td class="data text-dim">{{ r.git_commit[:8] if r.git_commit else '-' }}</td></tr>{% endfor %}

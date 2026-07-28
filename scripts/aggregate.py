@@ -34,18 +34,22 @@ def find_runs(data_dir: Path) -> list[dict]:
                 if not run_toml.exists():
                     continue
                 try:
-                    raw = tomllib.loads(run_toml.read_text())
-                except Exception:
-                    raw = {}
+                    raw = tomllib.loads(run_toml.read_text(encoding="utf-8"))
+                except Exception as exc:
+                    raise ValueError(f"invalid run.toml in {run_dir}: {exc}") from exc
 
                 # summary.json is authoritative for metrics
                 s = {}
                 sj = run_dir / "summary.json"
                 if sj.exists():
                     try:
-                        s = json.loads(sj.read_text())
-                    except Exception:
-                        pass
+                        s = json.loads(sj.read_text(encoding="utf-8"))
+                    except Exception as exc:
+                        raise ValueError(
+                            f"invalid summary.json in {run_dir}: {exc}"
+                        ) from exc
+                    if not isinstance(s, dict):
+                        raise ValueError(f"summary.json in {run_dir} must be an object")
 
                 # Merge: summary.json fields override, fallback to run.toml
                 runs.append({
@@ -53,7 +57,7 @@ def find_runs(data_dir: Path) -> list[dict]:
                     "game": game_dir.name,
                     "agent": agent_dir.name,
                     "type": s.get("run_type") or _get_meta_field(raw, "type", "eval"),
-                    "path": str(run_dir.relative_to(data_dir)),
+                    "path": run_dir.relative_to(data_dir).as_posix(),
                     "created": s.get("created") or _get_meta_field(raw, "created", ""),
                     "git_commit": s.get("git_commit") or _get_meta_field(raw, "git_commit", ""),
                     "summary": {
@@ -62,6 +66,14 @@ def find_runs(data_dir: Path) -> list[dict]:
                         "wall_hours": s.get("wall_hours"),
                         "total_steps": s.get("total_steps"),
                         "win_rate": s.get("win_rate"),
+                        "benchmark_score": s.get("benchmark_score"),
+                        "raw_score": s.get("raw_score"),
+                        "evo_score": s.get("evo_score"),
+                        "gain": s.get("gain"),
+                        "evaluation_status": s.get("evaluation_status"),
+                        "protocol_version": s.get("protocol_version"),
+                        "benchmark_version": s.get("benchmark_version"),
+                        "research_manifest_sha256": s.get("research_manifest_sha256"),
                     },
                 })
     return runs
@@ -106,7 +118,7 @@ def main():
         lines.append("")
 
     out = Path(args.output)
-    out.write_text("\n".join(lines))
+    out.write_text("\n".join(lines), encoding="utf-8")
     print(f"Wrote {len(runs)} runs to {out}", file=sys.stderr)
 
 
