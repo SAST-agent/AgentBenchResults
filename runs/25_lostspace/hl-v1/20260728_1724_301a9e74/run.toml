@@ -1,0 +1,17 @@
+[run]
+run_id = "20260728_1724_301a9e74"
+game = "25_lostspace"
+agent = "hl-v2026-07-28T172412733458Z_000001"
+type = "eval"
+created = "2026-07-28T17:24:12Z"
+git_commit = "3ceb6f1"
+started_at = 1785259452.7909033
+finished_at = 1785259524.531015
+total_steps = 7976
+total_episodes = 4
+
+[config]
+pairs = 2
+seats = "0"
+timeout = 15.0
+opponents = "rank06,rank12"
