@@ -1,0 +1,41 @@
+{
+  "run_id": "20260727_1400_867ffc07",
+  "game": "26_snakego",
+  "agent": "rule_v3_eval",
+  "run_type": "eval",
+  "created": "2026-07-27T14:00:00Z",
+  "git_commit": "hl_iter",
+  "wall_hours": 0.03,
+  "total_episodes": 10,
+  "total_steps": 2261,
+  "win_rate": 0.3,
+  "best_elo": 1000,
+  "final_elo": 1000,
+  "elo_history": [
+    {
+      "step": 2261,
+      "elo": 1000
+    }
+  ],
+  "h2h": {
+    "rule_v3": {
+      "rank15": 0.4,
+      "sample_ai": 0.2
+    }
+  },
+  "resource_summary": {},
+  "avg_reward_per_episode": 0.0,
+  "config": {
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "opponents": [
+      "rank15",
+      "sample_ai"
+    ]
+  }
+}

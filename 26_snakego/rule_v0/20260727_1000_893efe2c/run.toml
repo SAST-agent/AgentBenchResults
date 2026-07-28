@@ -1,0 +1,31 @@
+[run]
+run_id = "20260727_1000_893efe2c"
+game = "26_snakego"
+agent = "rule_v0"
+type = "rule_iter"
+created = "2026-07-27T10:00:00Z"
+git_commit = "hl_iter"
+started_at = 1785000000.0
+finished_at = 1785000120.0
+total_steps = 305
+total_episodes = 1
+
+[config]
+space_per_body_len = 0.4
+trap_penalty = -9.0
+lethal_trap = -1000.0
+enemy_proximity = -1.0
+claim_free_cell = 1.5
+seal_area = 3.3
+approach_sealable = 0.7
+growth_item_delta = 6.0
+railgun_value = 7.0
+center_seeking = 0.1
+split_value = 9.5
+split_urgency = 1.2
+expand_from_centroid = 0.02
+overcommit_corner = -2.5
+max_growth_length = 14.0
+ig_kl = ""
+ig_status = "no_baseline"
+lesson = "no clear deficit vs rank15; holding weights"

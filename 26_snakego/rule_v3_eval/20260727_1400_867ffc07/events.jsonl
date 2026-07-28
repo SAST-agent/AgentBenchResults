@@ -1,0 +1,10 @@
+{"event": "episode", "opponent": "rank15", "seed": 1, "my_score": 54, "hu_score": 48, "win": 0, "rounds": 97, "error": false}
+{"event": "episode", "opponent": "rank15", "seed": 2, "my_score": 30, "hu_score": 138, "win": 0, "rounds": 171, "error": true}
+{"event": "episode", "opponent": "rank15", "seed": 3, "my_score": 56, "hu_score": 122, "win": 1, "rounds": 246, "error": false}
+{"event": "episode", "opponent": "rank15", "seed": 4, "my_score": 32, "hu_score": 82, "win": 1, "rounds": 68, "error": false}
+{"event": "episode", "opponent": "rank15", "seed": 5, "my_score": 16, "hu_score": 126, "win": 0, "rounds": 141, "error": true}
+{"event": "episode", "opponent": "sample_ai", "seed": 1, "my_score": 108, "hu_score": 28, "win": 0, "rounds": 305, "error": false}
+{"event": "episode", "opponent": "sample_ai", "seed": 2, "my_score": 128, "hu_score": 24, "win": -1, "rounds": 393, "error": true}
+{"event": "episode", "opponent": "sample_ai", "seed": 3, "my_score": 142, "hu_score": 16, "win": -1, "rounds": 487, "error": true}
+{"event": "episode", "opponent": "sample_ai", "seed": 4, "my_score": 64, "hu_score": 66, "win": 1, "rounds": 178, "error": false}
+{"event": "episode", "opponent": "sample_ai", "seed": 5, "my_score": 72, "hu_score": 0, "win": 0, "rounds": 175, "error": false}

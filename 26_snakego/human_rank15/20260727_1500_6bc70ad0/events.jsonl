@@ -1,0 +1,5 @@
+{"event": "episode", "opponent": "rule_v3", "seed": 1, "my_score": 48, "hu_score": 54, "win": 1, "rounds": 97, "error": false}
+{"event": "episode", "opponent": "rule_v3", "seed": 2, "my_score": 138, "hu_score": 30, "win": 1, "rounds": 171, "error": true}
+{"event": "episode", "opponent": "rule_v3", "seed": 3, "my_score": 122, "hu_score": 56, "win": 0, "rounds": 246, "error": false}
+{"event": "episode", "opponent": "rule_v3", "seed": 4, "my_score": 82, "hu_score": 32, "win": 0, "rounds": 68, "error": false}
+{"event": "episode", "opponent": "rule_v3", "seed": 5, "my_score": 126, "hu_score": 16, "win": 1, "rounds": 141, "error": true}

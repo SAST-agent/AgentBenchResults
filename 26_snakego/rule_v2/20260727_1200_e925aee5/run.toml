@@ -1,0 +1,31 @@
+[run]
+run_id = "20260727_1200_e925aee5"
+game = "26_snakego"
+agent = "rule_v2"
+type = "rule_iter"
+created = "2026-07-27T12:00:00Z"
+git_commit = "hl_iter"
+started_at = 1785000000.0
+finished_at = 1785000120.0
+total_steps = 305
+total_episodes = 1
+
+[config]
+space_per_body_len = 0.4
+trap_penalty = -9.0
+lethal_trap = -1000.0
+enemy_proximity = -1.0
+claim_free_cell = 1.5
+seal_area = 4.1
+approach_sealable = 0.7
+growth_item_delta = 6.0
+railgun_value = 7.0
+center_seeking = 0.1
+split_value = 10.3
+split_urgency = 1.2
+expand_from_centroid = 0.02
+overcommit_corner = -2.5
+max_growth_length = 14.0
+ig_kl = 0.0011762198172169148
+ig_status = "ok"
+lesson = "opp split 10x vs my 7x -> split more; territory deficit (56 vs 122) -> seal more"
