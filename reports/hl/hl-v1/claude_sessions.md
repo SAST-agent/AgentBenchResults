@@ -46,9 +46,10 @@ above:
 - **Jul 29 ~00:44–01:08 dry attempt** (superseded by the committed loop):
   `fafb46c8`, `c7d5ab82`, `ee68f42d`.
 
-## TODO (durable fix)
+## Durable fix (landed)
 
-The harness (`AgentBenchFramework/src/agentbench_frame/hl/runner.py`) parses
-claude's JSON result but discards `session_id`. Once it captures `session_id`
-and writes the transcript path into the `agent_act` event, every future run's
-`events.jsonl` will self-document its claude history — no mtime guessing.
+The harness now captures claude's `session_id` and resolves the transcript
+path, writing both into the `version` event (framework commit `262c6ba`,
+branch `liuzhuo/lostspace`). **Every future run's `events.jsonl` self-documents
+its claude history** — no mtime guessing. The 3 acts above predate that fix, so
+their mapping here is reconstructed from mtimes.
