@@ -29,6 +29,8 @@ the iteration is *complete and honest* but not yet *successful* (no score gain).
 - **ν reference** (frozen ReferenceStateSet, 3 decision points,
   |A(s)| = 9 / 21 / 10): `reference/hl/nu-v1.json`.
 - **Audit** against the 5-point checklist: `reports/hl/hl-v1/AUDIT.md`.
+- **Claude session transcripts** (act → opaque `session_id` UUID → transcript
+  path, located by mtime): `reports/hl/hl-v1/claude_sessions.md`.
 
 ## Honest limitations
 
