@@ -23,7 +23,9 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install dependencies
-        run: pip install jinja2
+        run: pip install jinja2 pytest
+      - name: Verify aggregation and research visualizations
+        run: python -m pytest -q
       - name: Aggregate registry
         run: python scripts/aggregate.py --data-dir . --output registry.toml
       - name: Build report site
