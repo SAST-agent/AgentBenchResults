@@ -1,0 +1,69 @@
+{
+  "run_id": "20260802_1212_b1ba779d",
+  "game": "25_lostspace",
+  "agent": "hl-deepseek-r8",
+  "run_type": "eval",
+  "created": "2026-08-02T12:12:42Z",
+  "git_commit": "31239cb",
+  "started_at": 1785672762.6941655,
+  "finished_at": 1785672808.4935398,
+  "wall_hours": 0.01,
+  "total_episodes": 2,
+  "total_steps": 2854,
+  "total_reward": 0.0,
+  "win_rate": 0.0,
+  "best_elo": null,
+  "final_elo": null,
+  "elo_history": [],
+  "h2h": {
+    "hl-deepseek-r8": {
+      "rank10": 0.0
+    }
+  },
+  "resource_summary": {},
+  "config": {
+    "pairs": 2,
+    "seats": "0",
+    "timeout": 15.0,
+    "opponents": "rank10"
+  },
+  "lostspace": {
+    "aggregate": {
+      "wins": 0,
+      "losses": 2,
+      "errors": 0,
+      "valid_games": 2,
+      "attempted_games": 2,
+      "win_rate": 0.0,
+      "avg_rank": 3.0,
+      "avg_score": 2.0,
+      "avg_turns": 1427.0
+    },
+    "by_opponent": {
+      "rank10": {
+        "wins": 0,
+        "losses": 2,
+        "errors": 0,
+        "valid_games": 2,
+        "attempted_games": 2,
+        "win_rate": 0.0,
+        "avg_rank": 3.0,
+        "avg_score": 2.0,
+        "avg_turns": 1427.0
+      }
+    },
+    "by_seat": {
+      "0": {
+        "wins": 0,
+        "losses": 2,
+        "errors": 0,
+        "valid_games": 2,
+        "attempted_games": 2,
+        "win_rate": 0.0,
+        "avg_rank": 3.0,
+        "avg_score": 2.0,
+        "avg_turns": 1427.0
+      }
+    }
+  }
+}

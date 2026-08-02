@@ -1,0 +1,17 @@
+[run]
+run_id = "20260802_1524_de321ae9"
+game = "25_lostspace"
+agent = "workspace-vs6"
+type = "eval"
+created = "2026-08-02T15:24:29Z"
+git_commit = "cb55e61"
+started_at = 1785684269.980721
+finished_at = 1785684341.4040325
+total_steps = 4909
+total_episodes = 3
+
+[config]
+pairs = 3
+seats = "0"
+timeout = 15.0
+opponents = "rank06"

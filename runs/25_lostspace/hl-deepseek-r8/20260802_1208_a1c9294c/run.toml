@@ -1,0 +1,17 @@
+[run]
+run_id = "20260802_1208_a1c9294c"
+game = "25_lostspace"
+agent = "hl-deepseek-r8"
+type = "eval"
+created = "2026-08-02T12:08:11Z"
+git_commit = "31239cb"
+started_at = 1785672491.9348059
+finished_at = 1785672521.7185426
+total_steps = 2854
+total_episodes = 2
+
+[config]
+pairs = 2
+seats = "0"
+timeout = 15.0
+opponents = "rank10"
